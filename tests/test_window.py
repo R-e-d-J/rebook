@@ -556,7 +556,6 @@ def test_choosing_a_model_starts_the_preview(window, article, fake_k2pdfopt, wai
     window.brand_box.setCurrentText("Kobo")
     window.model_box.setCurrentText("Clara Colour (2024)")
     wait(lambda: fake_k2pdfopt.runs())
-    assert "-c" in fake_k2pdfopt.runs()[-1]
 
 
 def test_changing_brand_asks_for_the_model_again(ready):
@@ -788,3 +787,108 @@ def test_another_article_forgets_the_range(ready, journal):
     ready.open_file(str(journal))
     assert ready.all_pages_button.isChecked()
     assert ready.page_list_edit.text() == ""
+
+
+# Colors
+
+
+@pytest.fixture
+def color_article(tmp_path):
+    """Two pages; there is a small blue text on the second one"""
+    pages = [Image.new("RGB", (600, 800), "white") for _ in range(2)]
+    for page in pages:
+        ImageDraw.Draw(page).rectangle((60, 60, 540, 700), fill="black")
+    ImageDraw.Draw(pages[1]).rectangle((60, 720, 160, 728), fill=(30, 60, 220))
+    path = tmp_path / "color.pdf"
+    pages[0].save(path, save_all=True, append_images=pages[1:])
+    return path
+
+
+def examined(window):
+    return lambda: window.file_path and not window.detection_timer.isActive()
+
+
+def open_on(window, wait, path, device):
+    window.choose_device(device)
+    window.open_file(str(path))
+    wait(examined(window))
+
+
+def converted_in_color(window, fake_k2pdfopt, wait):
+    window.convert_button.click()
+    wait(lambda: window.open_result_button.isVisible())
+    return "-c" in fake_k2pdfopt.runs()[-1]
+
+
+def test_colors_are_kept_on_a_color_screen(window, color_article, fake_k2pdfopt, wait):
+    open_on(window, wait, color_article, "kindle-colorsoft")
+    assert window.color_box.isChecked() and window.color_box.isEnabled()
+    assert converted_in_color(window, fake_k2pdfopt, wait)
+
+
+def test_colors_are_not_kept_on_a_grey_screen(window, color_article, fake_k2pdfopt, wait):
+    open_on(window, wait, color_article, "kp3")
+    assert not window.color_box.isChecked() and window.color_box.isEnabled()
+    assert not converted_in_color(window, fake_k2pdfopt, wait)
+
+
+def test_colors_can_be_kept_anyway(window, color_article, fake_k2pdfopt, wait):
+    open_on(window, wait, color_article, "kp3")
+    window.color_box.click()
+    wait(lambda: fake_k2pdfopt.runs() and "-c" in fake_k2pdfopt.runs()[-1])  # preview
+    assert converted_in_color(window, fake_k2pdfopt, wait)
+
+
+def test_a_black_and_white_article_has_no_color_to_keep(
+    window, journal, fake_k2pdfopt, wait
+):
+    open_on(window, wait, journal, "kindle-colorsoft")
+    assert not window.color_box.isChecked() and not window.color_box.isEnabled()
+    assert window.color_hint.isVisible()
+    assert not converted_in_color(window, fake_k2pdfopt, wait)
+
+
+def test_changing_the_device_changes_the_colors(window, color_article, wait):
+    open_on(window, wait, color_article, "kp3")
+    window.choose_device("kobo-libra-colour")
+    assert window.color_box.isChecked()
+
+
+def test_the_choice_of_colors_is_only_for_this_article(window, color_article, wait):
+    open_on(window, wait, color_article, "kp3")
+    window.color_box.click()
+    window.open_file(str(color_article))
+    wait(examined(window))
+    assert not window.color_box.isChecked()
+
+
+def test_moving_a_line_does_not_stop_the_search_for_colors(window, journal, wait):
+    window.choose_device("kindle-colorsoft")
+    window.open_file(str(journal))
+    drag(window, (0.5, 0), (0.5, 0.3))
+    wait(examined(window))
+    assert not window.color_box.isEnabled()
+    assert window.common_margins[1] == pytest.approx(0.3, abs=0.01)
+
+
+def test_an_article_is_not_black_and_white_before_its_last_page(
+    window, color_article, qt
+):
+    window.choose_device("kindle-colorsoft")
+    window.open_file(str(color_article))
+    while len(window.printed_pages) < 1:
+        qt.processEvents()
+    window.choose_device("kobo-libra-colour")
+    if window.detection_timer.isActive():
+        assert window.color_box.isEnabled()
+        assert not window.color_hint.isVisible()
+    assert window.has_color is not False
+
+
+def test_the_window_fits_on_a_small_screen(ready):
+    ready.choose_document("layout")  # with its explanation
+    assert ready.minimumSizeHint().height() <= 640
+
+
+def test_the_title_gives_the_version(window):
+    assert window.windowTitle() == "ReBook 3.0"

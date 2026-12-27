@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
     QStackedWidget,
@@ -33,10 +34,11 @@ from app.margins import find as find_margins
 from gui import translations
 from gui.crop_view import CropView
 from gui.job import ConversionJob
-from gui.page_bands import printed_bands
+from gui.page_bands import has_color, printed_bands, render
 from gui.pdf_view import PdfView
 
 NO_MARGINS = [0, 0, 0, 0]
+VERSION = "3.0"
 PREVIEW_DELAY = 300  # ms: wait for the user to finish changing the settings
 
 
@@ -85,7 +87,10 @@ class MainWindow(QMainWindow):
         self.page_margins = {}  # for the pages which have their own
         self.page_blocks = {}  # excluded rectangles, by page
         self.detected_margins = {}  # page_margins found by the detection
-        self.printed_pages = []  # already examined by the detection
+        self.printed_pages = []  # already examined
+        self.are_margins_chosen = False  # by the user
+        self.has_color = None  # in the article; None: not known yet
+        self.color_choice = None  # of the user; None: depends on the e-reader
         self.output_folder = ""  # empty: folder of the article
         self.result_path = None
         self.error_details = ""
@@ -104,7 +109,7 @@ class MainWindow(QMainWindow):
         self.detection_timer = QTimer(self, interval=0)
         self.detection_timer.timeout.connect(self.__examine_next_page)
 
-        self.setWindowTitle("ReBook")
+        self.setWindowTitle("ReBook " + VERSION)
         self.setAcceptDrops(True)
         self.resize(1080, 760)
         self.__build()
@@ -165,7 +170,19 @@ class MainWindow(QMainWindow):
         self.main_page = QWidget()
         columns = QHBoxLayout()
         columns.setSpacing(16)
-        columns.addWidget(self.__build_settings_panel())
+        # the panel can be scrolled on a small screen
+        scrolled_panel = QScrollArea()
+        scrolled_panel.setFrameShape(QFrame.Shape.NoFrame)
+        scrolled_panel.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        scrolled_panel.setWidget(self.__build_settings_panel())
+        scrolled_panel.setWidgetResizable(True)
+        scrolled_panel.setFixedWidth(
+            self.settings_panel.width()
+            + scrolled_panel.verticalScrollBar().sizeHint().width()
+        )
+        columns.addWidget(scrolled_panel)
         columns.addLayout(self.__build_preview(), 1)
         layout = QVBoxLayout(self.main_page)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -199,6 +216,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.device_title)
         layout.addWidget(self.brand_box)
         layout.addWidget(self.model_box)
+        self.color_box = QCheckBox()
+        self.color_hint = QLabel()
+        self.color_hint.hide()
+        layout.addWidget(self.color_box)
+        layout.addWidget(self.color_hint)
 
         self.size_title = QLabel()
         self.size_slider = QSlider(Qt.Orientation.Horizontal)
@@ -343,6 +365,7 @@ class MainWindow(QMainWindow):
         self.document_group.buttonClicked.connect(self.__settings_changed)
         self.brand_box.currentIndexChanged.connect(self.__brand_changed)
         self.model_box.currentIndexChanged.connect(self.__settings_changed)
+        self.color_box.clicked.connect(self.__color_changed)
         self.size_slider.valueChanged.connect(self.__settings_changed)
         self.first_page_box.valueChanged.connect(self.__page_range_changed)
         self.last_page_box.valueChanged.connect(self.__page_range_changed)
@@ -447,7 +470,25 @@ class MainWindow(QMainWindow):
         self.settings.setValue("language", self.language_box.currentData())
         self.__translate()
 
+    def __color_changed(self, is_checked):
+        self.color_choice = is_checked
+        self.__settings_changed()
+
+    def __show_color(self):
+        """Colors are kept by default if the e-reader can show them"""
+        device = devices.find(self.device())
+        if self.has_color is False:
+            is_kept = False
+        elif self.color_choice is not None:
+            is_kept = self.color_choice
+        else:
+            is_kept = device is not None and device.has_color
+        self.color_box.setChecked(is_kept)
+        self.color_box.setEnabled(self.has_color is not False)
+        self.color_hint.setVisible(self.has_color is False)
+
     def __settings_changed(self):
+        self.__show_color()
         self.settings.setValue("document", self.document())
         if self.device() is not None:
             self.settings.setValue("device", self.device())
@@ -544,7 +585,7 @@ class MainWindow(QMainWindow):
         self.__exclusions_changed()
 
     def __exclusions_changed(self):
-        self.detection_timer.stop()  # the user has decided
+        self.are_margins_chosen = True
         self.__show_exclusions()
         self.__set_status(None)
         self.__plan_preview()
@@ -565,13 +606,26 @@ class MainWindow(QMainWindow):
         self.__set_margins(NO_MARGINS)
 
     def __examine_next_page(self):
-        """Look for headers and footers; exclude them after the last page"""
-        self.printed_pages.append(
-            printed_bands(self.original_view.document, len(self.printed_pages))
-        )
+        """Look for colors, headers and footers; use them after the last page"""
+        page = len(self.printed_pages)
+        image = render(self.original_view.document, page)
+        height = self.original_view.page_size(page)[1]
+        self.printed_pages.append((height, printed_bands(image)))
+        if not self.has_color and has_color(image):
+            self.has_color = True
         if len(self.printed_pages) < self.page_total:
             return
         self.detection_timer.stop()
+        self.has_color = bool(self.has_color)
+        was_color_kept = self.color_box.isChecked()
+        self.__show_color()
+        if self.color_box.isChecked() != was_color_kept:
+            self.__plan_preview()
+        if not self.are_margins_chosen:
+            self.__exclude_headers()
+
+    def __exclude_headers(self):
+        """Exclude the headers and footers of the examined pages"""
         (top, bottom), special_pages = find_margins(self.printed_pages)
         if not (top or bottom or special_pages):
             return
@@ -605,6 +659,8 @@ class MainWindow(QMainWindow):
             (self.change_file_button, "change_file"),
             (self.document_title, "document_question"),
             (self.device_title, "device"),
+            (self.color_box, "keep_colors"),
+            (self.color_hint, "no_color"),
             (self.size_title, "text_size"),
             (self.pages_title, "pages"),
             (self.all_pages_button, "pages_all"),
@@ -730,6 +786,10 @@ class MainWindow(QMainWindow):
             self.page_blocks = {}
             self.detected_margins = {}
             self.printed_pages = []
+            self.are_margins_chosen = False
+            self.has_color = None
+            self.color_choice = None
+            self.__show_color()
             self.detection_timer.start()
             self.__show_page(0)
         self.__translate()
@@ -802,7 +862,7 @@ class MainWindow(QMainWindow):
         except profiles.TooManyAreas:
             self.__set_status("error_too_many_areas", count=profiles.MAX_AREAS)
             return
-        self.detection_timer.stop()
+        self.are_margins_chosen = True  # they can't change any more
         self.__cancel_preview()
         if not self.result_view.page_count():
             self.__show_preview_message("converting")
@@ -840,6 +900,7 @@ class MainWindow(QMainWindow):
                 self.size_slider.value(),
                 pages,
                 exclusions,
+                self.color_box.isChecked(),
             ),
             self,
         )
