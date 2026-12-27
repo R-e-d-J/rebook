@@ -14,7 +14,7 @@ knowing k2pdfopt.
 - Four document types replace the k2pdfopt options (`app/profiles.py`).
 - The preview really converts the shown page, with the same options as the conversion.
 - The e-reader, folder, language and other choices are remembered.
-- French, English, Spanish and Portuguese; one JSON file per language (`gui/locales`).
+- French, English, Spanish, Portuguese and Simplified Chinese; one JSON file per language (`gui/locales`).
 - `app/` does not depend on the interface; `gui/` contains Qt code only.
 
 ## Steps

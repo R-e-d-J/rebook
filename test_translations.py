@@ -9,7 +9,7 @@ REFERENCE = translations.load("en")
 
 
 def test_provided_languages_are_available():
-    assert {"en", "es", "fr", "pt"} <= set(translations.available())
+    assert {"en", "es", "fr", "pt", "zh"} <= set(translations.available())
     assert translations.available()["fr"] == "Français"
 
 
@@ -29,6 +29,7 @@ def test_every_language_is_complete(language):
         ("en_US", "en"),
         ("es_MX", "es"),
         ("pt_BR", "pt"),
+        ("zh_CN", "zh"),
         ("xx_XX", "en"),
     ],
 )
