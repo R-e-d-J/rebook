@@ -736,3 +736,55 @@ def test_pages_left_out_do_not_change_the_margins(ready, fake_k2pdfopt, wait):
     wait(lambda: ready.open_result_button.isVisible())
     args = fake_k2pdfopt.runs()[-1]
     assert not any(arg.startswith("-ibox") for arg in args)
+
+
+def test_a_page_range_can_be_typed(ready, journal, fake_k2pdfopt, wait):
+    ready.open_file(str(journal))
+    ready.page_list_edit.setText("1-2, 4")
+    assert ready.page_list_button.isChecked()
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert value(fake_k2pdfopt.runs()[-1], "-p") == "1-2,4"
+
+
+def test_a_page_missing_from_the_range_has_no_preview(ready, journal):
+    ready.open_file(str(journal))
+    ready.page_list_edit.setText("1-2, 4")
+    ready.next_button.click()
+    ready.next_button.click()
+    assert ready.result_view.message() == "Cette page ne sera pas convertie."
+
+
+@pytest.mark.parametrize("text", ["1-", "abc", "9", ""])
+def test_a_wrong_range_is_explained_when_converting(ready, fake_k2pdfopt, wait, text):
+    ready.page_list_button.click()
+    ready.page_list_edit.setText(text)
+    count = len(fake_k2pdfopt.runs())
+    ready.convert_button.click()
+    if text == "1-":  # until the end: correct
+        wait(lambda: ready.open_result_button.isVisible())
+        return
+    assert "2 pages" in ready.status.text()
+    assert ready.convert_button.isVisible()
+    assert len(fake_k2pdfopt.runs()) == count
+
+
+def test_a_range_being_typed_does_not_hide_the_preview(ready):
+    ready.page_list_edit.setText("abc")
+    assert ready.result_view.page_count() > 0
+
+
+def test_changing_from_or_to_selects_this_choice(ready):
+    assert ready.all_pages_button.isChecked()
+    ready.last_page_box.setValue(1)
+    assert ready.page_range_button.isChecked()
+    ready.all_pages_button.click()
+    ready.next_button.click()
+    assert ready.result_view.message() != "Cette page ne sera pas convertie."
+
+
+def test_another_article_forgets_the_range(ready, journal):
+    ready.page_list_edit.setText("2")
+    ready.open_file(str(journal))
+    assert ready.all_pages_button.isChecked()
+    assert ready.page_list_edit.text() == ""

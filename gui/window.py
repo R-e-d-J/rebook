@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import devices, profiles
+from app import devices, page_ranges, profiles
 from app.margins import find as find_margins
 from gui import translations
 from gui.crop_view import CropView
@@ -214,6 +215,7 @@ class MainWindow(QMainWindow):
         sizes.addWidget(self.size_slider, 1)
         sizes.addWidget(large)
         self.size_hint = QLabel()
+        self.size_hint.hide()
         self.size_hint.setWordWrap(True)
         layout.addSpacing(12)
         layout.addWidget(self.size_title)
@@ -221,15 +223,25 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.size_hint)
 
         self.pages_title = QLabel()
-        self.from_label, self.to_label = QLabel(), QLabel()
+        self.all_pages_button = QRadioButton()
+        self.page_range_button = QRadioButton()
+        self.page_list_button = QRadioButton()
+        self.pages_group = QButtonGroup(self)
+        for button in (
+            self.all_pages_button,
+            self.page_range_button,
+            self.page_list_button,
+        ):
+            self.pages_group.addButton(button)
+        self.all_pages_button.setChecked(True)
+        self.to_label = QLabel()
         self.first_page_box, self.last_page_box = QSpinBox(), QSpinBox()
-        self.from_label.setBuddy(self.first_page_box)
         self.to_label.setBuddy(self.last_page_box)
         for box in (self.first_page_box, self.last_page_box):
             box.setKeyboardTracking(False)  # wait for the whole number
         page_range = QHBoxLayout()
         for widget in (
-            self.from_label,
+            self.page_range_button,
             self.first_page_box,
             self.to_label,
             self.last_page_box,
@@ -237,8 +249,16 @@ class MainWindow(QMainWindow):
             page_range.addWidget(widget)
         page_range.addStretch()
         layout.addSpacing(12)
+        self.page_list_edit = QLineEdit()
+        page_list = QHBoxLayout()
+        page_list.addWidget(self.page_list_button)
+        page_list.addWidget(self.page_list_edit, 1)
+        self.pages_example = QLabel()
         layout.addWidget(self.pages_title)
+        layout.addWidget(self.all_pages_button)
         layout.addLayout(page_range)
+        layout.addLayout(page_list)
+        layout.addWidget(self.pages_example)
         layout.addStretch()
         return self.settings_panel
 
@@ -326,6 +346,8 @@ class MainWindow(QMainWindow):
         self.size_slider.valueChanged.connect(self.__settings_changed)
         self.first_page_box.valueChanged.connect(self.__page_range_changed)
         self.last_page_box.valueChanged.connect(self.__page_range_changed)
+        self.page_list_edit.textChanged.connect(self.__page_list_changed)
+        self.pages_group.buttonClicked.connect(self.__converted_pages_changed)
         self.previous_button.clicked.connect(lambda: self.__show_page(self.page - 1))
         self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
         self.original_view.overlay.changed.connect(self.__margins_changed)
@@ -439,10 +461,25 @@ class MainWindow(QMainWindow):
         return self.page_margins.get(page, self.common_margins)
 
     def __converted_pages(self):
-        """Pages to convert, from 0"""
-        return range(self.first_page_box.value() - 1, self.last_page_box.value())
+        """Numbers of the pages to convert, from 1; ValueError if they are wrong"""
+        if self.page_list_button.isChecked():
+            return page_ranges.parse(self.page_list_edit.text(), self.page_total)
+        if self.page_range_button.isChecked():
+            first, last = self.first_page_box.value(), self.last_page_box.value()
+            return list(range(first, last + 1))
+        return list(range(1, self.page_total + 1))
+
+    def __is_page_converted(self):
+        """Is the shown page converted? Yes as long as the choice is not finished"""
+        try:
+            return self.page + 1 in self.__converted_pages()
+        except ValueError:
+            return True
 
     def __show_all_pages_chosen(self):
+        self.all_pages_button.setChecked(True)
+        with QSignalBlocker(self.page_list_edit):
+            self.page_list_edit.clear()
         for box, value in (
             (self.first_page_box, 1),
             (self.last_page_box, self.page_total),
@@ -454,33 +491,40 @@ class MainWindow(QMainWindow):
     def __page_range_changed(self):
         self.first_page_box.setMaximum(self.last_page_box.value())
         self.last_page_box.setMinimum(self.first_page_box.value())
+        self.page_range_button.setChecked(True)
+        self.__converted_pages_changed()
+
+    def __page_list_changed(self):
+        self.page_list_button.setChecked(True)
+        self.__converted_pages_changed()
+
+    def __converted_pages_changed(self):
+        if self.page_list_button.isChecked() and not self.page_list_edit.text():
+            self.page_list_edit.setFocus()
         self.__set_status(None)
         was_converted = self.preview_message != "page_skipped"
-        if was_converted != (self.page in self.__converted_pages()):
+        if was_converted != self.__is_page_converted():
             self.__plan_preview()
 
     def __exclusions(self, pages):
-        """k2pdfopt arguments which leave out parts of these pages"""
-        descriptions = []
-        for page in pages:
+        """k2pdfopt arguments which leave out parts of these pages, from 1"""
+        descriptions = {}
+        blocks = {}
+        for number in pages:
+            page = number - 1
             width, height = self.original_view.page_size(page)
             left, top, right, bottom = self.__margins(page)
-            descriptions.append(
-                (
-                    (width, height),
-                    (left * width, top * height, right * width, bottom * height),
-                )
+            descriptions[number] = (
+                (width, height),
+                (left * width, top * height, right * width, bottom * height),
             )
-        blocks = {}
-        for page in pages:
-            width, height = self.original_view.page_size(page)
-            blocks[page + 1] = [
+            blocks[number] = [
                 (left * width, top * height, block_width * width, block_height * height)
                 for left, top, block_width, block_height in self.page_blocks.get(
                     page, []
                 )
             ]
-        return profiles.exclusions(descriptions, blocks, pages[0] + 1)
+        return profiles.exclusions(descriptions, blocks)
 
     def __show_exclusions(self):
         margins = self.__margins(self.page)
@@ -563,7 +607,10 @@ class MainWindow(QMainWindow):
             (self.device_title, "device"),
             (self.size_title, "text_size"),
             (self.pages_title, "pages"),
-            (self.from_label, "pages_from"),
+            (self.all_pages_button, "pages_all"),
+            (self.page_range_button, "pages_from"),
+            (self.page_list_button, "pages_list"),
+            (self.pages_example, "pages_example"),
             (self.to_label, "pages_to"),
             (self.original_title, "original"),
             (self.result_title, "result"),
@@ -600,7 +647,8 @@ class MainWindow(QMainWindow):
 
         has_text_size = profiles.has_text_size(self.document())
         self.size_slider.setEnabled(has_text_size)
-        self.size_hint.setText("" if has_text_size else self.texts["text_size_fixed"])
+        self.size_hint.setText(self.texts["text_size_fixed"])
+        self.size_hint.setVisible(not has_text_size)
         self.page_label.setText(
             self.__text("page", page=self.page + 1, count=self.page_total)
         )
@@ -714,7 +762,7 @@ class MainWindow(QMainWindow):
         if self.device() is None:
             self.__show_preview_message("preview_device")
             return
-        if self.page not in self.__converted_pages():
+        if not self.__is_page_converted():
             self.__show_preview_message("page_skipped")
             return
         self.__show_preview_message("preview_running")
@@ -725,7 +773,7 @@ class MainWindow(QMainWindow):
         folder = os.path.join(self.preview_folder.name, str(self.preview_number))
         os.mkdir(folder)
         self.preview_job = self.__start_job(
-            folder, self.__exclusions([self.page]), (self.page + 1, self.page + 1)
+            folder, self.__exclusions([self.page + 1]), [self.page + 1]
         )
 
     # Conversion
@@ -744,7 +792,13 @@ class MainWindow(QMainWindow):
             (self.model_box if is_brand_chosen else self.brand_box).setFocus()
             return
         try:
-            exclusions = self.__exclusions(self.__converted_pages())
+            pages = self.__converted_pages()
+        except ValueError:
+            self.__set_status("error_pages", count=self.page_total)
+            self.page_list_edit.setFocus()
+            return
+        try:
+            exclusions = self.__exclusions(pages)
         except profiles.TooManyAreas:
             self.__set_status("error_too_many_areas", count=profiles.MAX_AREAS)
             return
@@ -754,11 +808,10 @@ class MainWindow(QMainWindow):
             self.__show_preview_message("converting")
         self.__set_status("converting")
         self.progress.setRange(0, 0)  # unknown until the first page
-        pages = self.__converted_pages()
         self.convert_job = self.__start_job(
             self.output_folder,
             exclusions,
-            None if len(pages) == self.page_total else (pages[0] + 1, pages[-1] + 1),
+            None if len(pages) == self.page_total else pages,
         )
         self.__show_converting(True)
 

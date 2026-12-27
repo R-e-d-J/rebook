@@ -53,14 +53,14 @@ def test_text_size_does_not_apply_when_the_layout_is_kept():
 
 
 def test_only_some_pages_can_be_converted():
-    assert value(options(pages=(4, 4)), "-p") == "4"
-    assert value(options(pages=(2, 7)), "-p") == "2-7"
+    assert value(options(pages=[4]), "-p") == "4"
+    assert value(options(pages=[2, 3, 4, 6]), "-p") == "2-4,6"
     assert "-p" not in options()
 
 
 def test_exclusions_use_the_real_page_numbers():
     common, special = (PAGE, (0, 0, 0, 0)), (PAGE, (0, 72, 0, 0))
-    assert profiles.exclusions([common, special], first_page=3) == [
+    assert profiles.exclusions({3: common, 4: special}) == [
         "-ibox4", "0.000,0.000,10.000,1.000",
     ]  # fmt: skip
 
@@ -73,6 +73,11 @@ def test_the_device_describes_its_screen():
 PAGE = (720, 720)  # points: 10 x 10 inches
 
 
+def exclusions(pages, blocks=None):
+    """Exclusions of consecutive pages, from the first one"""
+    return profiles.exclusions(dict(enumerate(pages, 1)), blocks)
+
+
 def test_exclusions_are_sent_after_the_mode_which_would_reset_them():
     args = profiles.options("article", "kp3", exclusions=["-mt", "1.000in"])
     assert args.index("-mt") > args.index("-mode")
@@ -80,16 +85,16 @@ def test_exclusions_are_sent_after_the_mode_which_would_reset_them():
 
 def test_same_margins_on_every_page():
     pages = [(PAGE, (0, 72, 0, 36))] * 3
-    assert profiles.exclusions(pages) == ["-mt", "1.000in", "-mb", "0.500in"]
+    assert exclusions(pages) == ["-mt", "1.000in", "-mb", "0.500in"]
 
 
 def test_nothing_to_exclude():
-    assert profiles.exclusions([(PAGE, (0, 0, 0, 0))] * 3) == []
+    assert exclusions([(PAGE, (0, 0, 0, 0))] * 3) == []
 
 
 def test_a_page_which_excludes_more_gets_its_own_areas():
     common, special = (PAGE, (0, 72, 0, 0)), (PAGE, (0, 144, 0, 36))
-    assert profiles.exclusions([common, special, common]) == [
+    assert exclusions([common, special, common]) == [
         "-mt", "1.000in",
         "-ibox2", "0.000,0.000,10.000,2.000",
         "-ibox2", "0.000,9.500,10.000,0.500",
@@ -98,7 +103,7 @@ def test_a_page_which_excludes_more_gets_its_own_areas():
 
 def test_a_page_which_excludes_less_keeps_its_content():
     common, special = (PAGE, (72, 0, 36, 0)), (PAGE, (0, 0, 0, 0))
-    assert profiles.exclusions([common, common, special, common]) == [
+    assert exclusions([common, common, special, common]) == [
         "-ibox1-2,4", "0.000,0.000,1.000,10.000",
         "-ibox1-2,4", "9.500,0.000,0.500,10.000",
     ]  # fmt: skip
@@ -106,15 +111,15 @@ def test_a_page_which_excludes_less_keeps_its_content():
 
 def test_too_many_areas_are_refused_rather_than_ignored():
     pages = [(PAGE, (0, 10 + number, 0, 0)) for number in range(33)]
-    assert len(profiles.exclusions(pages)) == 2 + 2 * 32
+    assert len(exclusions(pages)) == 2 + 2 * 32
     pages.append((PAGE, (0, 100, 0, 0)))
     with pytest.raises(profiles.TooManyAreas):
-        profiles.exclusions(pages)
+        exclusions(pages)
 
 
 def test_blocks_are_excluded_from_their_page():
     pages = [(PAGE, (0, 72, 0, 0))] * 2
-    assert profiles.exclusions(pages, {2: [(72, 144, 216, 36)]}) == [
+    assert exclusions(pages, {2: [(72, 144, 216, 36)]}) == [
         "-mt", "1.000in",
         "-ibox2", "1.000,2.000,3.000,0.500",
     ]  # fmt: skip
@@ -123,7 +128,7 @@ def test_blocks_are_excluded_from_their_page():
 def test_blocks_count_in_the_limit():
     blocks = {1: [(number, 0, 10, 10) for number in range(33)]}
     with pytest.raises(profiles.TooManyAreas):
-        profiles.exclusions([(PAGE, (0, 0, 0, 0))], blocks)
+        exclusions([(PAGE, (0, 0, 0, 0))], blocks)
 
 
 def test_article_keeps_the_horizontal_lines_of_its_figures():

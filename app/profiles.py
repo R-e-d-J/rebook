@@ -2,7 +2,7 @@
 
 This module does not depend on the graphical interface.
 """
-from app import devices
+from app import devices, page_ranges
 
 # -rt 0: k2pdfopt must not guess the orientation, except for a scan
 DOCUMENT_OPTIONS = {
@@ -37,7 +37,7 @@ def options(
     """k2pdfopt arguments
 
     `device` is the identifier of the e-reader (see `devices`).
-    `pages` limits the conversion to a range (first, last), from 1; `exclusions` comes from the
+    `pages` limits the conversion to these page numbers, from 1; `exclusions` comes from the
     function of the same name.
     """
     # pylint: disable=redefined-outer-name
@@ -47,28 +47,28 @@ def options(
         args += ["-mag", magnification]
     args += exclusions  # after -mode, which resets them
     if pages is not None:
-        args += ["-p", _page_list(range(pages[0], pages[1] + 1))]
+        args += ["-p", page_ranges.write(pages)]
     return args + devices.options(device) + ["-a-", "-ui-", "-x"]
 
 
-def exclusions(pages, blocks=None, first_page=1):
+def exclusions(pages, blocks=None):
     """k2pdfopt arguments which leave out parts of the pages
 
-    `pages` gives, for each page, its size (width, height) and its margins (left,
-    top, right, bottom), in points; they are numbered from `first_page`. What all the pages have in common is excluded
-    with margins; the rest with areas, whose number is limited.
+    `pages` gives the size (width, height) and the margins (left, top, right, bottom)
+    of each page, in points, by page number from 1. What all the pages have in common
+    is excluded with margins; the rest with areas, whose number is limited.
 
     `blocks` gives the areas (left, top, width, height), in points, to leave out of
     a page, by page number from 1.
     """
-    common = [min(margins) for margins in zip(*(margins for _size, margins in pages))]
+    common = [min(margins) for margins in zip(*(margins for _size, margins in pages.values()))]
     args = []
     for name, margin in zip(("-ml", "-mt", "-mr", "-mb"), common):
         if margin > 0:
             args += [name, "%.3fin" % (margin / POINTS_PER_INCH)]
 
     areas = {}  # numbers of the pages where each area is excluded
-    for number, (size, margins) in enumerate(pages, first_page):
+    for number, (size, margins) in pages.items():
         for side, margin in enumerate(margins):
             if margin > common[side]:
                 area = _area(*_side(side, margin, *size))
@@ -79,7 +79,7 @@ def exclusions(pages, blocks=None, first_page=1):
     if len(areas) > MAX_AREAS:
         raise TooManyAreas
     for area, numbers in areas.items():
-        args += ["-ibox" + _page_list(sorted(numbers)), area]
+        args += ["-ibox" + page_ranges.write(sorted(numbers)), area]
     return args
 
 
@@ -96,17 +96,3 @@ def _side(side, margin, width, height):
 def _area(*area):
     """Area in the k2pdfopt format, in inches"""
     return ",".join("%.3f" % (value / POINTS_PER_INCH) for value in area)
-
-
-def _page_list(numbers):
-    """Sorted page numbers in the k2pdfopt format: 1-3,5"""
-    ranges = []
-    for number in numbers:
-        if ranges and number == ranges[-1][1] + 1:
-            ranges[-1][1] = number
-        else:
-            ranges.append([number, number])
-    return ",".join(
-        str(first) if first == last else "%d-%d" % (first, last)
-        for first, last in ranges
-    )
