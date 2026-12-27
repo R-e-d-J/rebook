@@ -22,7 +22,8 @@ knowing k2pdfopt.
 ## Steps
 
 1. **Done** – open, choose, preview, convert, in French and English.
-2. **Done** – leave out margins with the mouse, on every page or page by page, and blocks inside a page (at most 32 different areas, a limit of k2pdfopt). To do: advanced settings; existing settings files. The Tkinter
+2. **Done** – leave out margins with the mouse, on every page or page by page, and blocks inside a page (at most 32 different areas, a limit of k2pdfopt). Headers and footers are found automatically from
+   what is printed, not from the words, so scans are supported (`app/margins.py`). To do: advanced settings; existing settings files. The Tkinter
    interface can then be removed.
 3. Mac application with an ARM k2pdfopt, then Windows.
 

@@ -56,5 +56,6 @@
   "crop_hint": "Drag the blue lines to leave out the edges. Draw a rectangle to leave out a block of this page.",
   "crop_reset": "Keep everything",
   "page_only": "Only on this page",
-  "error_too_many_areas": "At most {count} areas can be left out. Remove some rectangles, or untick “Only on this page” on some pages."
+  "error_too_many_areas": "At most {count} areas can be left out. Remove some rectangles, or untick “Only on this page” on some pages.",
+  "margins_found": "Headers and footers found: they will be left out. Check the blue lines."
 }

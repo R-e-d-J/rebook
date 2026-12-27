@@ -27,9 +27,11 @@ from PySide6.QtWidgets import (
 )
 
 from app import devices, profiles
+from app.margins import find as find_margins
 from gui import translations
 from gui.crop_view import CropView
 from gui.job import ConversionJob
+from gui.page_bands import printed_bands
 from gui.pdf_view import PdfView
 
 NO_MARGINS = [0, 0, 0, 0]
@@ -80,6 +82,8 @@ class MainWindow(QMainWindow):
         self.common_margins = NO_MARGINS
         self.page_margins = {}  # for the pages which have their own
         self.page_blocks = {}  # excluded rectangles, by page
+        self.detected_margins = {}  # page_margins found by the detection
+        self.printed_pages = []  # already examined by the detection
         self.output_folder = ""  # empty: folder of the article
         self.result_path = None
         self.error_details = ""
@@ -94,6 +98,9 @@ class MainWindow(QMainWindow):
 
         self.preview_timer = QTimer(self, singleShot=True, interval=PREVIEW_DELAY)
         self.preview_timer.timeout.connect(self.__start_preview)
+        # one page at a time, to keep the window responsive
+        self.detection_timer = QTimer(self, interval=0)
+        self.detection_timer.timeout.connect(self.__examine_next_page)
 
         self.setWindowTitle("ReBook")
         self.setAcceptDrops(True)
@@ -446,6 +453,10 @@ class MainWindow(QMainWindow):
         else:
             self.page_margins.pop(self.page, None)
             self.common_margins = margins
+        self.__exclusions_changed()
+
+    def __exclusions_changed(self):
+        self.detection_timer.stop()  # the user has decided
         self.__show_exclusions()
         self.__set_status(None)
         self.__plan_preview()
@@ -455,13 +466,35 @@ class MainWindow(QMainWindow):
 
     def __blocks_changed(self):
         self.page_blocks[self.page] = list(self.original_view.overlay.blocks)
-        self.__show_exclusions()
-        self.__set_status(None)
-        self.__plan_preview()
+        self.__exclusions_changed()
 
     def __keep_everything(self):
         self.page_blocks.pop(self.page, None)
+        if not self.page_only_box.isChecked():
+            for page, found in self.detected_margins.items():
+                if self.page_margins.get(page) == found:
+                    del self.page_margins[page]
         self.__set_margins(NO_MARGINS)
+
+    def __examine_next_page(self):
+        """Look for headers and footers; exclude them after the last page"""
+        self.printed_pages.append(
+            printed_bands(self.original_view.document, len(self.printed_pages))
+        )
+        if len(self.printed_pages) < self.page_total:
+            return
+        self.detection_timer.stop()
+        (top, bottom), special_pages = find_margins(self.printed_pages)
+        if not (top or bottom or special_pages):
+            return
+        self.common_margins = [0, top, 0, bottom]
+        self.detected_margins = {
+            page: [0, page_top, 0, page_bottom]
+            for page, (page_top, page_bottom) in special_pages.items()
+        }
+        self.page_margins = dict(self.detected_margins)
+        self.__exclusions_changed()
+        self.__set_status("margins_found")
 
     def __page_only_changed(self, is_page_only):
         # the page starts from the common margins, or goes back to them
@@ -579,6 +612,7 @@ class MainWindow(QMainWindow):
         document.deleteLater()
 
         self.__cancel_preview()
+        self.detection_timer.stop()
         self.__set_status(None)
         self.drop_message = None
         if not name.lower().endswith(".pdf"):
@@ -598,6 +632,9 @@ class MainWindow(QMainWindow):
             self.common_margins = NO_MARGINS
             self.page_margins = {}
             self.page_blocks = {}
+            self.detected_margins = {}
+            self.printed_pages = []
+            self.detection_timer.start()
             self.__show_page(0)
         self.__translate()
 
@@ -660,6 +697,7 @@ class MainWindow(QMainWindow):
         except profiles.TooManyAreas:
             self.__set_status("error_too_many_areas", count=profiles.MAX_AREAS)
             return
+        self.detection_timer.stop()
         self.__cancel_preview()
         if not self.result_view.page_count():
             self.__show_preview_message("converting")
@@ -751,6 +789,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):  # pylint: disable=invalid-name
         """Stop k2pdfopt before leaving"""
         self.preview_timer.stop()
+        self.detection_timer.stop()
         for job in self.jobs:
             job.cancel()
         for job in self.jobs:

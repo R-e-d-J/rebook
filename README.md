@@ -62,7 +62,7 @@ The tests open windows for a short time. Those which need k2pdfopt are skipped i
 
 ## New interface (step 1)
 
-`python3 rebook_qt.py` starts the new interface: drop an article, drag the blue lines to leave out headers and footers (on every page, or only on the current one), draw rectangles to leave out blocks, check the preview, convert. It needs Python 3.10 or later and, on a Mac, macOS 14 or later. The previous interface is still available with `python3 rebook2.py`.
+`python3 rebook_qt.py` starts the new interface: drop an article, check the blue lines which leave out the headers and footers found automatically (on every page, or only on the current one), draw rectangles to leave out blocks, check the preview, convert. It needs Python 3.10 or later and, on a Mac, macOS 14 or later. The previous interface is still available with `python3 rebook2.py`.
 
 The texts are in `gui/locales`. To add a language, copy `en.json`, name it after the language code (for example `nl.json`) and translate the texts.
 

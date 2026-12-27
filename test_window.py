@@ -3,7 +3,7 @@ import os
 import time
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 pytest.importorskip("PySide6.QtPdf")
 
@@ -593,3 +593,89 @@ def test_the_model_waits_for_the_brand(window):
     assert not window.model_box.isEnabled()
     window.brand_box.setCurrentText("Kobo")
     assert window.model_box.isEnabled()
+
+
+# Detection of headers and footers
+
+
+@pytest.fixture
+def journal(tmp_path):
+    """Four pages with a header and a footer; the first one starts higher"""
+    pages = []
+    for number in range(4):
+        image = Image.new("L", (600, 800), 255)
+        draw = ImageDraw.Draw(image)
+        if number > 0:
+            draw.rectangle((60, 50, 300, 60), fill=0)  # header
+        for top in range(85 if number else 52, 720, 12):
+            draw.rectangle((60, top, 540, top + 8), fill=0)
+        draw.rectangle((290, 750, 310, 760), fill=0)  # page number
+        pages.append(image)
+    path = tmp_path / "journal.pdf"
+    pages[0].save(path, save_all=True, append_images=pages[1:])
+    return path
+
+
+def detected(window):
+    return lambda: any(window.common_margins)
+
+
+def test_headers_and_footers_are_left_out_when_opening(window, journal, wait):
+    window.open_file(str(journal))
+    wait(detected(window))
+    window.next_button.click()
+    left, top, right, bottom = window.original_view.overlay.fractions
+    assert (left, right) == (0, 0)
+    assert 60 / 800 < top < 85 / 800
+    assert 40 / 800 < bottom < 71 / 800
+    assert "repérés" in window.status.text()
+
+
+def test_a_page_without_header_keeps_its_text(window, journal, wait):
+    window.open_file(str(journal))
+    wait(detected(window))
+    assert window.original_view.overlay.fractions[1] < 52 / 800
+    assert window.page_only_box.isChecked()
+
+
+def test_the_conversion_uses_what_was_found(window, journal, fake_k2pdfopt, wait):
+    window.choose_device("kp3")
+    window.open_file(str(journal))
+    wait(detected(window))
+    window.convert_button.click()
+    wait(lambda: window.open_result_button.isVisible())
+    assert "-mb" in fake_k2pdfopt.runs()[-1]
+
+
+def test_nothing_is_announced_without_header(ready):
+    assert ready.common_margins == [0, 0, 0, 0]
+    assert ready.status.text() == ""
+
+
+def test_detection_does_not_replace_the_choice_of_the_user(window, journal, qt):
+    window.open_file(str(journal))
+    drag(window, (0.5, 0), (0.5, 0.3))
+    for _ in range(50):
+        qt.processEvents()
+    assert window.common_margins[1] == pytest.approx(0.3, abs=0.01)
+    assert window.common_margins[3] == 0
+
+
+def test_keeping_everything_undoes_the_detection_on_every_page(window, journal, wait):
+    window.open_file(str(journal))
+    wait(detected(window))
+    window.next_button.click()
+    window.crop_reset_button.click()
+    window.previous_button.click()
+    assert window.original_view.overlay.fractions == [0, 0, 0, 0]
+    assert not window.page_only_box.isChecked()
+
+
+def test_keeping_everything_respects_pages_changed_by_the_user(window, journal, wait):
+    window.open_file(str(journal))
+    wait(detected(window))
+    drag(window, (0, 0.5), (0.2, 0.5))  # first page, which has its own margins
+    window.next_button.click()
+    window.crop_reset_button.click()
+    window.previous_button.click()
+    assert window.original_view.overlay.fractions[0] == pytest.approx(0.2, abs=0.01)

@@ -56,5 +56,6 @@
   "crop_hint": "Arrastre las líneas azules para excluir los bordes. Dibuje un rectángulo para excluir un bloque de esta página.",
   "crop_reset": "Conservar todo",
   "page_only": "Solo en esta página",
-  "error_too_many_areas": "Se pueden excluir {count} zonas como máximo. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas."
+  "error_too_many_areas": "Se pueden excluir {count} zonas como máximo. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas.",
+  "margins_found": "Encabezados y pies de página detectados: se excluirán. Compruebe las líneas azules."
 }

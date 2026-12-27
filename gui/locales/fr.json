@@ -56,5 +56,6 @@
   "crop_hint": "Faites glisser les traits bleus pour exclure les bords. Dessinez un rectangle pour exclure un bloc de cette page.",
   "crop_reset": "Tout garder",
   "page_only": "Seulement sur cette page",
-  "error_too_many_areas": "On peut exclure {count} zones au maximum. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages."
+  "error_too_many_areas": "On peut exclure {count} zones au maximum. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages.",
+  "margins_found": "En-têtes et pieds de page repérés : ils seront exclus. Vérifiez les traits bleus."
 }
