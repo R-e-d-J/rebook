@@ -40,10 +40,10 @@ def test_other_devices_describe_their_screen():
     assert value(args, "-dpi") == "300"
 
 
-def test_color_is_kept_for_color_screens_only():
-    assert "-c" in devices.options("kindle-colorsoft")
-    assert "-c" in devices.options("other-7-color")
-    assert "-c" not in devices.options("kindle-paperwhite-2026")
+def test_color_screens_are_known():
+    assert devices.find("kindle-colorsoft").has_color
+    assert devices.find("other-7-color").has_color
+    assert not devices.find("kindle-paperwhite-2026").has_color
 
 
 def test_unknown_device():

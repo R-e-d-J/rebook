@@ -14,7 +14,7 @@ import tempfile
 
 OUTPUT_SUFFIX = "_k2opt.pdf"
 MARKED_SUFFIX = "_marked.pdf"
-PREVIEW_IMAGE = "k2pdfopt_out.png"  # name chosen by k2pdfopt
+RESULT_NAME = "result.pdf"
 MESSAGE_LINE_COUNT = 5
 MAX_LINE_LENGTH = 2 ** 20
 
@@ -61,36 +61,12 @@ async def convert(k2pdfopt_path, source_path, output_folder, options, on_line):
     result_path = os.path.join(output_folder, name + OUTPUT_SUFFIX)
 
     with tempfile.TemporaryDirectory(prefix="rebook_") as work_folder:
-        await _run(
-            k2pdfopt_path,
-            source_path,
-            ["-o", "result.pdf"] + options,
-            work_folder,
-            "result.pdf",
-            "k2pdfopt could not process this file.",
-            on_line,
-        )
-        _move(os.path.join(work_folder, "result.pdf"), result_path)
+        await _run(k2pdfopt_path, source_path, options, work_folder, on_line)
+        _move(os.path.join(work_folder, RESULT_NAME), result_path)
         marked_path = os.path.join(work_folder, "source" + MARKED_SUFFIX)
         if os.path.exists(marked_path):
             _move(marked_path, os.path.join(output_folder, name + MARKED_SUFFIX))
     return result_path
-
-
-async def preview(k2pdfopt_path, source_path, page, options, image_path, on_line):
-    """Write the preview of one page to `image_path`"""
-    with tempfile.TemporaryDirectory(prefix="rebook_") as work_folder:
-        await _run(
-            k2pdfopt_path,
-            source_path,
-            ["-bmp", str(page)] + options,
-            work_folder,
-            PREVIEW_IMAGE,
-            "No preview for page %d. The page may not exist, "
-            "or the file can't be read." % page,
-            on_line,
-        )
-        _move(os.path.join(work_folder, PREVIEW_IMAGE), image_path)
 
 
 def _move(path, destination):
@@ -102,13 +78,8 @@ def _move(path, destination):
         ) from error
 
 
-async def _run(
-    k2pdfopt_path, source_path, args, work_folder, expected, failure, on_line
-):
-    """Run k2pdfopt on a copy of the source and check it wrote `expected`
-
-    `failure` is the beginning of the error message if it did not.
-    """
+async def _run(k2pdfopt_path, source_path, options, work_folder, on_line):
+    """Run k2pdfopt on a copy of the source and check that there is a result"""
     if not os.path.isfile(source_path):
         raise ConversionError(
             "Can't find the file to convert: " + source_path, "missing_source"
@@ -120,7 +91,9 @@ async def _run(
         process = await asyncio.create_subprocess_exec(
             os.path.abspath(k2pdfopt_path),
             source_name,
-            *args,
+            "-o",
+            RESULT_NAME,
+            *options,
             cwd=work_folder,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -145,7 +118,8 @@ async def _run(
             process.kill()
             await process.wait()
 
-    if return_code != 0 or not os.path.exists(os.path.join(work_folder, expected)):
+    if return_code != 0 or not os.path.exists(os.path.join(work_folder, RESULT_NAME)):
         raise ConversionError(
-            failure + "\n\n" + "\n".join(lines[-MESSAGE_LINE_COUNT:])
+            "k2pdfopt could not process this file.\n\n"
+            + "\n".join(lines[-MESSAGE_LINE_COUNT:])
         )

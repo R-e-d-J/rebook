@@ -28,12 +28,9 @@ if behaviour == "slow":
     time.sleep(60)
 if behaviour == "nothing":
     sys.exit(0)
-if "-bmp" in args:
-    open("k2pdfopt_out.png", "w").write("image")
-else:
-    open(args[args.index("-o") + 1], "w").write("converted")
-    if "-sm" in args:
-        open(os.path.splitext(args[0])[0] + "_marked.pdf", "w").write("marked")
+open(args[args.index("-o") + 1], "w").write("converted")
+if "-sm" in args:
+    open(os.path.splitext(args[0])[0] + "_marked.pdf", "w").write("marked")
 if behaviour == "crash":
     sys.exit(3)
 """
@@ -184,22 +181,13 @@ def test_cancelling_stops_k2pdfopt_and_cleans_up(fake, article):
     assert os.listdir(article.parent) == ["article.pdf"]
 
 
-def test_preview_writes_the_image(fake, article, tmp_path):
-    image = tmp_path / "preview.png"
-    asyncio.run(
-        converter.preview(fake(), str(article), 3, ["-x"], str(image), lambda line: None)
-    )
-    assert image.read_text() == "image"
-    assert fake.received()["args"] == ["source.pdf", "-bmp", "3", "-x"]
-
-
 # With the real k2pdfopt
 
 
 def real_k2pdfopt():
     """Path of a k2pdfopt able to run on this computer, or None"""
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "k2pdfopt")
-    for path in (here, shutil.which("k2pdfopt")):
+    project = os.path.dirname(os.path.dirname(os.path.abspath(converter.__file__)))
+    for path in (os.path.join(project, "k2pdfopt"), shutil.which("k2pdfopt")):
         try:
             if path and subprocess.run(
                 [path, "-a-", "-ui-", "-x", "-?"],
@@ -243,31 +231,11 @@ def test_real_conversion(two_columns, tmp_path):
 
 
 @needs_k2pdfopt
-def test_real_preview(two_columns, tmp_path):
-    image = tmp_path / "preview.png"
-    asyncio.run(
-        converter.preview(
-            K2PDFOPT, str(two_columns), 1, ["-mode", "def"] + END, str(image), print
-        )
-    )
-    assert Image.open(image).width > 100
-
-
-@needs_k2pdfopt
 def test_real_failure_on_a_damaged_file(tmp_path):
     source = tmp_path / "damaged.pdf"
     source.write_text("this is not a PDF")
     with pytest.raises(converter.ConversionError):
         convert(K2PDFOPT, source, options=END)
-
-
-def test_preview_of_a_missing_page_says_so(fake, article, tmp_path):
-    with pytest.raises(converter.ConversionError, match="page 99"):
-        asyncio.run(
-            converter.preview(
-                fake("nothing"), str(article), 99, [], str(tmp_path / "p.png"), print
-            )
-        )
 
 
 # What the interface needs to explain what happens

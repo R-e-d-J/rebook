@@ -67,7 +67,11 @@ def test_exclusions_use_the_real_page_numbers():
 
 def test_the_device_describes_its_screen():
     assert value(options(device="kobo-libra-colour"), "-h").endswith("p")
-    assert "-c" in options(device="kobo-libra-colour")
+
+
+def test_colors_are_kept_on_request():
+    assert "-c" in profiles.options("article", "kp3", color=True)
+    assert "-c" not in profiles.options("article", "kp3")
 
 
 PAGE = (720, 720)  # points: 10 x 10 inches
