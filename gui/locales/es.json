@@ -57,5 +57,9 @@
   "crop_reset": "Conservar todo",
   "page_only": "Solo en esta página",
   "error_too_many_areas": "Se pueden excluir {count} zonas como máximo. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas.",
-  "margins_found": "Encabezados y pies de página detectados: se excluirán. Compruebe las líneas azules."
+  "margins_found": "Encabezados y pies de página detectados: se excluirán. Compruebe las líneas azules.",
+  "pages": "Páginas que convertir",
+  "pages_from": "De",
+  "pages_to": "a",
+  "page_skipped": "Esta página no se convertirá."
 }

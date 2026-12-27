@@ -57,5 +57,9 @@
   "crop_reset": "Manter tudo",
   "page_only": "Apenas nesta página",
   "error_too_many_areas": "É possível excluir no máximo {count} zonas. Retire alguns retângulos ou desmarque «Apenas nesta página» em algumas páginas.",
-  "margins_found": "Cabeçalhos e rodapés detetados: serão excluídos. Verifique as linhas azuis."
+  "margins_found": "Cabeçalhos e rodapés detetados: serão excluídos. Verifique as linhas azuis.",
+  "pages": "Páginas a converter",
+  "pages_from": "De",
+  "pages_to": "a",
+  "page_skipped": "Esta página não será convertida."
 }

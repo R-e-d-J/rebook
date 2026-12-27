@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSlider,
+    QSpinBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -218,6 +219,26 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.size_title)
         layout.addLayout(sizes)
         layout.addWidget(self.size_hint)
+
+        self.pages_title = QLabel()
+        self.from_label, self.to_label = QLabel(), QLabel()
+        self.first_page_box, self.last_page_box = QSpinBox(), QSpinBox()
+        self.from_label.setBuddy(self.first_page_box)
+        self.to_label.setBuddy(self.last_page_box)
+        for box in (self.first_page_box, self.last_page_box):
+            box.setKeyboardTracking(False)  # wait for the whole number
+        page_range = QHBoxLayout()
+        for widget in (
+            self.from_label,
+            self.first_page_box,
+            self.to_label,
+            self.last_page_box,
+        ):
+            page_range.addWidget(widget)
+        page_range.addStretch()
+        layout.addSpacing(12)
+        layout.addWidget(self.pages_title)
+        layout.addLayout(page_range)
         layout.addStretch()
         return self.settings_panel
 
@@ -303,6 +324,8 @@ class MainWindow(QMainWindow):
         self.brand_box.currentIndexChanged.connect(self.__brand_changed)
         self.model_box.currentIndexChanged.connect(self.__settings_changed)
         self.size_slider.valueChanged.connect(self.__settings_changed)
+        self.first_page_box.valueChanged.connect(self.__page_range_changed)
+        self.last_page_box.valueChanged.connect(self.__page_range_changed)
         self.previous_button.clicked.connect(lambda: self.__show_page(self.page - 1))
         self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
         self.original_view.overlay.changed.connect(self.__margins_changed)
@@ -415,6 +438,27 @@ class MainWindow(QMainWindow):
         """Excluded part of a page"""
         return self.page_margins.get(page, self.common_margins)
 
+    def __converted_pages(self):
+        """Pages to convert, from 0"""
+        return range(self.first_page_box.value() - 1, self.last_page_box.value())
+
+    def __show_all_pages_chosen(self):
+        for box, value in (
+            (self.first_page_box, 1),
+            (self.last_page_box, self.page_total),
+        ):
+            with QSignalBlocker(box):
+                box.setRange(1, self.page_total)
+                box.setValue(value)
+
+    def __page_range_changed(self):
+        self.first_page_box.setMaximum(self.last_page_box.value())
+        self.last_page_box.setMinimum(self.first_page_box.value())
+        self.__set_status(None)
+        was_converted = self.preview_message != "page_skipped"
+        if was_converted != (self.page in self.__converted_pages()):
+            self.__plan_preview()
+
     def __exclusions(self, pages):
         """k2pdfopt arguments which leave out parts of these pages"""
         descriptions = []
@@ -436,7 +480,7 @@ class MainWindow(QMainWindow):
                     page, []
                 )
             ]
-        return profiles.exclusions(descriptions, blocks)
+        return profiles.exclusions(descriptions, blocks, pages[0] + 1)
 
     def __show_exclusions(self):
         margins = self.__margins(self.page)
@@ -518,6 +562,9 @@ class MainWindow(QMainWindow):
             (self.document_title, "document_question"),
             (self.device_title, "device"),
             (self.size_title, "text_size"),
+            (self.pages_title, "pages"),
+            (self.from_label, "pages_from"),
+            (self.to_label, "pages_to"),
             (self.original_title, "original"),
             (self.result_title, "result"),
             (self.crop_hint, "crop_hint"),
@@ -629,6 +676,7 @@ class MainWindow(QMainWindow):
         self.change_file_button.setVisible(is_open)
         self.pages.setCurrentWidget(self.main_page if is_open else self.drop_page)
         if is_open:
+            self.__show_all_pages_chosen()
             self.common_margins = NO_MARGINS
             self.page_margins = {}
             self.page_blocks = {}
@@ -666,6 +714,9 @@ class MainWindow(QMainWindow):
         if self.device() is None:
             self.__show_preview_message("preview_device")
             return
+        if self.page not in self.__converted_pages():
+            self.__show_preview_message("page_skipped")
+            return
         self.__show_preview_message("preview_running")
         self.preview_timer.start()
 
@@ -674,7 +725,7 @@ class MainWindow(QMainWindow):
         folder = os.path.join(self.preview_folder.name, str(self.preview_number))
         os.mkdir(folder)
         self.preview_job = self.__start_job(
-            folder, self.__exclusions([self.page]), self.page + 1
+            folder, self.__exclusions([self.page]), (self.page + 1, self.page + 1)
         )
 
     # Conversion
@@ -693,7 +744,7 @@ class MainWindow(QMainWindow):
             (self.model_box if is_brand_chosen else self.brand_box).setFocus()
             return
         try:
-            exclusions = self.__exclusions(range(self.page_total))
+            exclusions = self.__exclusions(self.__converted_pages())
         except profiles.TooManyAreas:
             self.__set_status("error_too_many_areas", count=profiles.MAX_AREAS)
             return
@@ -703,7 +754,12 @@ class MainWindow(QMainWindow):
             self.__show_preview_message("converting")
         self.__set_status("converting")
         self.progress.setRange(0, 0)  # unknown until the first page
-        self.convert_job = self.__start_job(self.output_folder, exclusions)
+        pages = self.__converted_pages()
+        self.convert_job = self.__start_job(
+            self.output_folder,
+            exclusions,
+            None if len(pages) == self.page_total else (pages[0] + 1, pages[-1] + 1),
+        )
         self.__show_converting(True)
 
     def __show_converting(self, is_converting):
@@ -720,7 +776,7 @@ class MainWindow(QMainWindow):
         ):
             widget.setEnabled(not is_converting)
 
-    def __start_job(self, folder, exclusions, page=None):
+    def __start_job(self, folder, exclusions, pages=None):
         job = ConversionJob(
             self.k2pdfopt_path,
             self.file_path,
@@ -729,7 +785,7 @@ class MainWindow(QMainWindow):
                 self.document(),
                 self.device(),
                 self.size_slider.value(),
-                page,
+                pages,
                 exclusions,
             ),
             self,

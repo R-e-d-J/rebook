@@ -32,12 +32,12 @@ def has_text_size(document):
 
 
 def options(
-    document, device, text_size=DEFAULT_TEXT_SIZE, page=None, exclusions=()
+    document, device, text_size=DEFAULT_TEXT_SIZE, pages=None, exclusions=()
 ):
     """k2pdfopt arguments
 
     `device` is the identifier of the e-reader (see `devices`).
-    `page` (from 1) limits the conversion to one page; `exclusions` comes from the
+    `pages` limits the conversion to a range (first, last), from 1; `exclusions` comes from the
     function of the same name.
     """
     # pylint: disable=redefined-outer-name
@@ -46,16 +46,16 @@ def options(
     if magnification and has_text_size(document):
         args += ["-mag", magnification]
     args += exclusions  # after -mode, which resets them
-    if page is not None:
-        args += ["-p", str(page)]
+    if pages is not None:
+        args += ["-p", _page_list(range(pages[0], pages[1] + 1))]
     return args + devices.options(device) + ["-a-", "-ui-", "-x"]
 
 
-def exclusions(pages, blocks=None):
+def exclusions(pages, blocks=None, first_page=1):
     """k2pdfopt arguments which leave out parts of the pages
 
     `pages` gives, for each page, its size (width, height) and its margins (left,
-    top, right, bottom), in points. What all the pages have in common is excluded
+    top, right, bottom), in points; they are numbered from `first_page`. What all the pages have in common is excluded
     with margins; the rest with areas, whose number is limited.
 
     `blocks` gives the areas (left, top, width, height), in points, to leave out of
@@ -68,7 +68,7 @@ def exclusions(pages, blocks=None):
             args += [name, "%.3fin" % (margin / POINTS_PER_INCH)]
 
     areas = {}  # numbers of the pages where each area is excluded
-    for number, (size, margins) in enumerate(pages, 1):
+    for number, (size, margins) in enumerate(pages, first_page):
         for side, margin in enumerate(margins):
             if margin > common[side]:
                 area = _area(*_side(side, margin, *size))

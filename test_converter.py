@@ -277,6 +277,7 @@ def test_preview_of_a_missing_page_says_so(fake, article, tmp_path):
     "line, progress",
     [
         ("SOURCE PAGE 2 of 8 (8.1 x 10.9 in) ... 4 pages saved", (2, 8)),
+        ("SOURCE PAGE 5 (2 of 3) (8.1 x 10.9 in) ... 4 pages saved", (2, 3)),
         ("Reading 8 pages from source.pdf ...", None),
     ],
 )

@@ -57,5 +57,9 @@
   "crop_reset": "全部保留",
   "page_only": "仅限此页",
   "error_too_many_areas": "最多可排除 {count} 个区域。请删除一些矩形，或在部分页面上取消勾选“仅限此页”。",
-  "margins_found": "已识别页眉和页脚，转换时将予以排除。请检查蓝线位置。"
+  "margins_found": "已识别页眉和页脚，转换时将予以排除。请检查蓝线位置。",
+  "pages": "要转换的页面",
+  "pages_from": "从",
+  "pages_to": "到",
+  "page_skipped": "此页不会被转换。"
 }

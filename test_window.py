@@ -679,3 +679,60 @@ def test_keeping_everything_respects_pages_changed_by_the_user(window, journal, 
     window.crop_reset_button.click()
     window.previous_button.click()
     assert window.original_view.overlay.fractions[0] == pytest.approx(0.2, abs=0.01)
+
+
+# Choose the pages to convert
+
+
+def test_all_the_pages_are_converted_by_default(ready, fake_k2pdfopt, wait):
+    assert (ready.first_page_box.value(), ready.last_page_box.value()) == (1, 2)
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert "-p" not in fake_k2pdfopt.runs()[-1]
+
+
+def test_only_the_chosen_pages_are_converted(ready, fake_k2pdfopt, wait):
+    ready.last_page_box.setValue(1)
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert value(fake_k2pdfopt.runs()[-1], "-p") == "1"
+
+
+def test_a_page_which_is_not_converted_has_no_preview(ready, fake_k2pdfopt, wait):
+    ready.last_page_box.setValue(1)
+    count = len(fake_k2pdfopt.runs())
+    ready.next_button.click()
+    assert ready.result_view.message() == "Cette page ne sera pas convertie."
+    wait(lambda: not ready.preview_timer.isActive())
+    assert len(fake_k2pdfopt.runs()) == count
+    ready.last_page_box.setValue(2)
+    wait(lambda: ready.result_view.page_count() > 0)
+
+
+def test_changing_the_pages_keeps_the_preview_of_a_converted_page(ready):
+    ready.last_page_box.setValue(1)
+    assert ready.result_view.page_count() > 0
+
+
+def test_the_first_page_cannot_be_after_the_last(ready):
+    ready.last_page_box.setValue(1)
+    assert ready.first_page_box.maximum() == 1
+    ready.last_page_box.setValue(2)
+    ready.first_page_box.setValue(2)
+    assert ready.last_page_box.minimum() == 2
+
+
+def test_another_article_is_converted_entirely(ready, journal):
+    ready.first_page_box.setValue(2)
+    ready.open_file(str(journal))
+    assert (ready.first_page_box.value(), ready.last_page_box.value()) == (1, 4)
+
+
+def test_pages_left_out_do_not_change_the_margins(ready, fake_k2pdfopt, wait):
+    ready.page_only_box.click()
+    drag(ready, (0.5, 0), (0.5, 0.4))
+    ready.first_page_box.setValue(2)
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    args = fake_k2pdfopt.runs()[-1]
+    assert not any(arg.startswith("-ibox") for arg in args)

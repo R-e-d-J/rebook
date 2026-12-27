@@ -40,7 +40,8 @@ def find_k2pdfopt(folder):
 
 def progress(line):
     """(page, page count) if this line of k2pdfopt announces a page, or None"""
-    match = re.match(r"SOURCE PAGE (\d+) of (\d+)", line)
+    # "2 of 8", or "5 (2 of 3)" when only some pages are converted
+    match = re.match(r"SOURCE PAGE (?:\d+ \()?(\d+) of (\d+)", line)
     return (int(match[1]), int(match[2])) if match else None
 
 

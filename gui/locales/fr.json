@@ -57,5 +57,9 @@
   "crop_reset": "Tout garder",
   "page_only": "Seulement sur cette page",
   "error_too_many_areas": "On peut exclure {count} zones au maximum. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages.",
-  "margins_found": "En-têtes et pieds de page repérés : ils seront exclus. Vérifiez les traits bleus."
+  "margins_found": "En-têtes et pieds de page repérés : ils seront exclus. Vérifiez les traits bleus.",
+  "pages": "Pages à convertir",
+  "pages_from": "De",
+  "pages_to": "à",
+  "page_skipped": "Cette page ne sera pas convertie."
 }

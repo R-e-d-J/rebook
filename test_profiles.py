@@ -4,8 +4,8 @@ import pytest
 from app import profiles
 
 
-def options(document="article", device="kp3", size=3, page=None):
-    return profiles.options(document, device, size, page)
+def options(document="article", device="kp3", size=3, pages=None):
+    return profiles.options(document, device, size, pages)
 
 
 def value(args, name):
@@ -52,9 +52,17 @@ def test_text_size_does_not_apply_when_the_layout_is_kept():
     assert profiles.has_text_size("article")
 
 
-def test_a_single_page_can_be_converted():
-    assert value(options(page=4), "-p") == "4"
+def test_only_some_pages_can_be_converted():
+    assert value(options(pages=(4, 4)), "-p") == "4"
+    assert value(options(pages=(2, 7)), "-p") == "2-7"
     assert "-p" not in options()
+
+
+def test_exclusions_use_the_real_page_numbers():
+    common, special = (PAGE, (0, 0, 0, 0)), (PAGE, (0, 72, 0, 0))
+    assert profiles.exclusions([common, special], first_page=3) == [
+        "-ibox4", "0.000,0.000,10.000,1.000",
+    ]  # fmt: skip
 
 
 def test_the_device_describes_its_screen():
