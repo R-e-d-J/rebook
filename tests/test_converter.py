@@ -12,8 +12,9 @@ import sys
 
 import pytest
 from PIL import Image, ImageDraw
+from pypdf import PdfReader, PdfWriter
 
-from app import converter
+from app import converter, profiles
 
 FAKE = """#!{python}
 import json, os, sys, time
@@ -275,3 +276,56 @@ def test_k2pdfopt_next_to_the_application_is_preferred(tmp_path, monkeypatch):
     program = tmp_path / "k2pdfopt"
     program.write_text("")
     assert converter.find_k2pdfopt(str(tmp_path)) == str(program)
+
+
+# Figures kept whole: some pages are repeated
+
+
+@pytest.fixture
+def three_pages(tmp_path):
+    """A PDF whose pages have different widths"""
+    pages = [Image.new("L", (width, 300), 255) for width in (100, 200, 300)]
+    path = tmp_path / "pages.pdf"
+    pages[0].save(path, save_all=True, append_images=pages[1:])
+    return path
+
+
+def widths(path):
+    return [round(page.mediabox.width) for page in PdfReader(path).pages]
+
+
+def test_pages_can_be_repeated(three_pages, tmp_path):
+    copy = tmp_path / "copy.pdf"
+    converter.copy_pages(str(three_pages), str(copy), [1, 2, 2, 3])
+    assert widths(copy) == [100, 200, 200, 300]
+    assert widths(three_pages) == [100, 200, 300]
+
+
+def test_a_pdf_with_restrictions_can_be_copied(three_pages, tmp_path):
+    # journals often forbid changes; the file opens without password
+    writer = PdfWriter(clone_from=str(three_pages))
+    writer.encrypt("", "owner", algorithm="AES-256")
+    restricted, copy = tmp_path / "restricted.pdf", tmp_path / "copy.pdf"
+    writer.write(restricted)
+    converter.copy_pages(str(restricted), str(copy), [2, 2])
+    assert widths(copy) == [200, 200]
+
+
+def test_a_file_which_cannot_be_copied_has_its_own_error(article, tmp_path):
+    with pytest.raises(converter.ConversionError) as error:
+        converter.copy_pages(str(article), str(tmp_path / "copy.pdf"), [1])
+    assert error.value.code == "cannot_copy"
+
+
+@needs_k2pdfopt
+def test_real_conversion_with_a_figure(two_columns, tmp_path):
+    pages, args = profiles.keep_whole(
+        {1: ((595, 842), (0, 0, 0, 0))}, {}, {1: [(50, 300, 500, 200)]}
+    )
+    options = profiles.options("article", "kp3", exclusions=args)
+    result = asyncio.run(
+        converter.convert(
+            K2PDFOPT, str(two_columns), str(tmp_path), options, print, pages
+        )
+    )
+    assert len(PdfReader(result).pages) >= 2

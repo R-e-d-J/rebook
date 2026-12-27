@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 from PySide6.QtCore import QLocale, QSettings, QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QCursor, QDesktopServices
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -86,6 +87,7 @@ class MainWindow(QMainWindow):
         self.common_margins = NO_MARGINS
         self.page_margins = {}  # for the pages which have their own
         self.page_blocks = {}  # excluded rectangles, by page
+        self.page_figures = {}  # rectangles kept whole, by page
         self.detected_margins = {}  # page_margins found by the detection
         self.printed_pages = []  # already examined
         self.are_margins_chosen = False  # by the user
@@ -306,6 +308,9 @@ class MainWindow(QMainWindow):
         navigation.addWidget(self.next_button)
         navigation.addStretch()
 
+        self.area_menu = QMenu(self)  # what to do with a rectangle
+        self.keep_action = self.area_menu.addAction("")
+        self.exclude_action = self.area_menu.addAction("")
         self.crop_hint = QLabel()
         self.crop_hint.setWordWrap(True)
         self.crop_reset_button = QPushButton()
@@ -374,7 +379,15 @@ class MainWindow(QMainWindow):
         self.previous_button.clicked.connect(lambda: self.__show_page(self.page - 1))
         self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
         self.original_view.overlay.changed.connect(self.__margins_changed)
-        self.original_view.overlay.blocks_changed.connect(self.__blocks_changed)
+        overlay = self.original_view.overlay
+        overlay.areas_changed.connect(self.__areas_changed)
+        overlay.area_drawn.connect(lambda: self.area_menu.popup(QCursor.pos()))
+        self.keep_action.triggered.connect(overlay.add_figure)
+        self.exclude_action.triggered.connect(overlay.add_block)
+        # the menu is hidden just before its action is triggered
+        self.area_menu.aboutToHide.connect(
+            lambda: QTimer.singleShot(0, overlay.forget_drawn_area)
+        )
         self.crop_reset_button.clicked.connect(self.__keep_everything)
         self.page_only_box.clicked.connect(self.__page_only_changed)
         self.folder_button.clicked.connect(self.__ask_output_folder)
@@ -547,33 +560,45 @@ class MainWindow(QMainWindow):
         if was_converted != self.__is_page_converted():
             self.__plan_preview()
 
-    def __exclusions(self, pages):
-        """k2pdfopt arguments which leave out parts of these pages, from 1"""
-        descriptions = {}
-        blocks = {}
+    def __areas(self, areas, pages):
+        """Areas of the pages, from 1, in points"""
+        result = {}
         for number in pages:
-            page = number - 1
-            width, height = self.original_view.page_size(page)
-            left, top, right, bottom = self.__margins(page)
+            width, height = self.original_view.page_size(number - 1)
+            result[number] = [
+                (left * width, top * height, area_width * width, area_height * height)
+                for left, top, area_width, area_height in areas.get(number - 1, [])
+            ]
+        return result
+
+    def __describe(self, pages):
+        """Pages to copy (None: no copy is needed) and k2pdfopt arguments
+
+        They leave out or keep whole what the user chose on these pages, from 1.
+        """
+        descriptions = {}
+        for number in pages:
+            width, height = self.original_view.page_size(number - 1)
+            left, top, right, bottom = self.__margins(number - 1)
             descriptions[number] = (
                 (width, height),
                 (left * width, top * height, right * width, bottom * height),
             )
-            blocks[number] = [
-                (left * width, top * height, block_width * width, block_height * height)
-                for left, top, block_width, block_height in self.page_blocks.get(
-                    page, []
-                )
-            ]
-        return profiles.exclusions(descriptions, blocks)
+        blocks = self.__areas(self.page_blocks, pages)
+        figures = self.__areas(self.page_figures, pages)
+        # the pages stay whole when the layout is kept
+        if any(figures.values()) and self.document() != "layout":
+            return profiles.keep_whole(descriptions, blocks, figures)
+        return None, profiles.exclusions(descriptions, blocks)
 
     def __show_exclusions(self):
         margins = self.__margins(self.page)
         self.original_view.overlay.set_fractions(margins)
         self.page_only_box.setChecked(self.page in self.page_margins)
         blocks = self.page_blocks.get(self.page, [])
-        self.original_view.overlay.set_blocks(blocks)
-        self.crop_reset_button.setVisible(any(margins) or bool(blocks))
+        figures = self.page_figures.get(self.page, [])
+        self.original_view.overlay.set_areas(blocks, figures)
+        self.crop_reset_button.setVisible(any(margins) or bool(blocks or figures))
 
     def __set_margins(self, margins):
         """Change the margins of this page, or the common ones"""
@@ -593,12 +618,14 @@ class MainWindow(QMainWindow):
     def __margins_changed(self):
         self.__set_margins(list(self.original_view.overlay.fractions))
 
-    def __blocks_changed(self):
+    def __areas_changed(self):
         self.page_blocks[self.page] = list(self.original_view.overlay.blocks)
+        self.page_figures[self.page] = list(self.original_view.overlay.figures)
         self.__exclusions_changed()
 
     def __keep_everything(self):
         self.page_blocks.pop(self.page, None)
+        self.page_figures.pop(self.page, None)
         if not self.page_only_box.isChecked():
             for page, found in self.detected_margins.items():
                 if self.page_margins.get(page) == found:
@@ -672,6 +699,8 @@ class MainWindow(QMainWindow):
             (self.result_title, "result"),
             (self.crop_hint, "crop_hint"),
             (self.crop_reset_button, "crop_reset"),
+            (self.keep_action, "keep_area"),
+            (self.exclude_action, "exclude_area"),
             (self.page_only_box, "page_only"),
             (self.folder_button, "change_folder"),
             (self.convert_button, "convert"),
@@ -784,6 +813,7 @@ class MainWindow(QMainWindow):
             self.common_margins = NO_MARGINS
             self.page_margins = {}
             self.page_blocks = {}
+            self.page_figures = {}
             self.detected_margins = {}
             self.printed_pages = []
             self.are_margins_chosen = False
@@ -832,9 +862,10 @@ class MainWindow(QMainWindow):
         self.preview_number += 1
         folder = os.path.join(self.preview_folder.name, str(self.preview_number))
         os.mkdir(folder)
-        self.preview_job = self.__start_job(
-            folder, self.__exclusions([self.page + 1]), [self.page + 1]
-        )
+        try:
+            self.preview_job = self.__start_job(folder, [self.page + 1])
+        except profiles.TooManyAreas:
+            self.__show_preview_message("preview_failed")
 
     # Conversion
 
@@ -858,7 +889,7 @@ class MainWindow(QMainWindow):
             self.page_list_edit.setFocus()
             return
         try:
-            exclusions = self.__exclusions(pages)
+            job = self.__start_job(self.output_folder, pages)
         except profiles.TooManyAreas:
             self.__set_status("error_too_many_areas", count=profiles.MAX_AREAS)
             return
@@ -868,11 +899,7 @@ class MainWindow(QMainWindow):
             self.__show_preview_message("converting")
         self.__set_status("converting")
         self.progress.setRange(0, 0)  # unknown until the first page
-        self.convert_job = self.__start_job(
-            self.output_folder,
-            exclusions,
-            None if len(pages) == self.page_total else pages,
-        )
+        self.convert_job = job
         self.__show_converting(True)
 
     def __show_converting(self, is_converting):
@@ -889,7 +916,11 @@ class MainWindow(QMainWindow):
         ):
             widget.setEnabled(not is_converting)
 
-    def __start_job(self, folder, exclusions, pages=None):
+    def __start_job(self, folder, pages):
+        """Convert some pages, from 1"""
+        copied_pages, areas = self.__describe(pages)
+        if copied_pages is not None or len(pages) == self.page_total:
+            pages = None  # all those of the document
         job = ConversionJob(
             self.k2pdfopt_path,
             self.file_path,
@@ -899,9 +930,10 @@ class MainWindow(QMainWindow):
                 self.device(),
                 self.size_slider.value(),
                 pages,
-                exclusions,
+                areas,
                 self.color_box.isChecked(),
             ),
+            copied_pages,
             self,
         )
         job.progressed.connect(self.__job_progressed)

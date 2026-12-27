@@ -32,15 +32,21 @@ def has_text_size(document):
 
 
 def options(
-    document, device, text_size=DEFAULT_TEXT_SIZE, pages=None, exclusions=()
+    document,
+    device,
+    text_size=DEFAULT_TEXT_SIZE,
+    pages=None,
+    exclusions=(),
+    color=False,
 ):
     """k2pdfopt arguments
 
     `device` is the identifier of the e-reader (see `devices`).
-    `pages` limits the conversion to these page numbers, from 1; `exclusions` comes from the
-    function of the same name.
+    `pages` limits the conversion to these page numbers, from 1; `exclusions` comes
+    from the function of the same name. The result is in shades of grey unless
+    `color` is true.
     """
-    # pylint: disable=redefined-outer-name
+    # pylint: disable=redefined-outer-name, too-many-arguments
     args = ["-mode", "def"] + DOCUMENT_OPTIONS[document]
     magnification = MAGNIFICATIONS[text_size]
     if magnification and has_text_size(document):
@@ -48,6 +54,8 @@ def options(
     args += exclusions  # after -mode, which resets them
     if pages is not None:
         args += ["-p", page_ranges.write(pages)]
+    if color:
+        args.append("-c")
     return args + devices.options(device) + ["-a-", "-ui-", "-x"]
 
 
@@ -81,6 +89,44 @@ def exclusions(pages, blocks=None):
     for area, numbers in areas.items():
         args += ["-ibox" + page_ranges.write(sorted(numbers)), area]
     return args
+
+
+def keep_whole(pages, blocks, figures):
+    """Pages to convert and k2pdfopt arguments which keep figures whole
+
+    `pages` and `blocks` are those of `exclusions`; `figures` gives the areas of the
+    figures in the same way as `blocks`.
+
+    k2pdfopt keeps an area whole if it is alone on its page. So a page with figures is
+    converted without them, and followed by a copy of itself for each figure, which
+    starts a new screen. The result is the page numbers of this new document, and the
+    arguments to convert it entirely.
+    """
+    copied_pages = []
+    figure_pages = []
+    areas = {}  # numbers, in the new document, of the pages which use each area
+
+    def use(option, area):
+        areas.setdefault((option, _area(*area)), []).append(len(copied_pages))
+
+    for number, ((width, height), (left, top, right, bottom)) in pages.items():
+        copied_pages.append(number)
+        # once an area is given for a page, one is needed for each page
+        use("-cbox", (left, top, width - left - right, height - top - bottom))
+        page_figures = sorted(figures.get(number, []), key=lambda area: area[1])
+        for area in blocks.get(number, []) + page_figures:
+            use("-ibox", area)
+        for area in page_figures:
+            copied_pages.append(number)
+            figure_pages.append(len(copied_pages))
+            use("-cbox", area)
+
+    if len(areas) > MAX_AREAS:
+        raise TooManyAreas
+    args = []
+    for (option, area), numbers in areas.items():
+        args += [option + page_ranges.write(numbers), area]
+    return copied_pages, args + ["-bpl", page_ranges.write(figure_pages)]
 
 
 def _side(side, margin, width, height):

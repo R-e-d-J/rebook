@@ -53,10 +53,10 @@
   "error_cannot_write": "无法保存到此文件夹。请选择其他文件夹。",
   "error_cannot_run": "转换工具无法在此电脑上启动。",
   "error_failed": "无法转换此文章。",
-  "crop_hint": "拖动蓝线可排除页面边缘。绘制矩形可排除此页中的某个区域。",
+  "crop_hint": "拖动蓝线可排除页面边缘。绘制矩形可排除某个区域，或完整保留图表。",
   "crop_reset": "全部保留",
   "page_only": "仅限此页",
-  "error_too_many_areas": "最多可排除 {count} 个区域。请删除一些矩形，或在部分页面上取消勾选“仅限此页”。",
+  "error_too_many_areas": "区域过多：最多 {count} 个，完整保留的图表按两个计算。请删除一些矩形，或在部分页面上取消勾选“仅限此页”。",
   "margins_found": "已识别页眉和页脚，转换时将予以排除。请检查蓝线位置。",
   "pages": "要转换的页面",
   "pages_from": "从",
@@ -65,5 +65,10 @@
   "pages_all": "全部",
   "pages_list": "页码范围",
   "pages_example": "例如：1-3, 5, 8",
-  "error_pages": "请检查要转换的页面，例如 1-3, 5, 8。文章共 {count} 页。"
+  "error_pages": "请检查要转换的页面，例如 1-3, 5, 8。文章共 {count} 页。",
+  "keep_colors": "保留颜色",
+  "no_color": "此文章为黑白。",
+  "exclude_area": "排除",
+  "keep_area": "完整保留",
+  "error_cannot_copy": "此文章的文件受保护，无法完整保留图表。请删除绿色矩形。"
 }

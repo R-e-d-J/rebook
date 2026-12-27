@@ -53,10 +53,10 @@
   "error_cannot_write": "The file can't be saved in this folder. Choose another one.",
   "error_cannot_run": "The conversion tool can't start on this computer.",
   "error_failed": "This article could not be converted.",
-  "crop_hint": "Drag the blue lines to leave out the edges. Draw a rectangle to leave out a block of this page.",
+  "crop_hint": "Drag the blue lines to leave out the edges. Draw a rectangle to leave out a block or to keep a figure whole.",
   "crop_reset": "Keep everything",
   "page_only": "Only on this page",
-  "error_too_many_areas": "At most {count} areas can be left out. Remove some rectangles, or untick “Only on this page” on some pages.",
+  "error_too_many_areas": "Too many areas: {count} at most, and a whole figure counts twice. Remove some rectangles, or untick “Only on this page” on some pages.",
   "margins_found": "Headers and footers found: they will be left out. Check the blue lines.",
   "pages": "Pages to convert",
   "pages_from": "From",
@@ -65,5 +65,10 @@
   "pages_all": "All",
   "pages_list": "Page range",
   "pages_example": "For example: 1-3, 5, 8",
-  "error_pages": "Check the pages to convert, for example 1-3, 5, 8. The article has {count} pages."
+  "error_pages": "Check the pages to convert, for example 1-3, 5, 8. The article has {count} pages.",
+  "keep_colors": "Keep the colors",
+  "no_color": "This article is in black and white.",
+  "exclude_area": "Leave out",
+  "keep_area": "Keep whole",
+  "error_cannot_copy": "Figures can't be kept whole in this article, because its file is protected. Remove the green rectangles."
 }

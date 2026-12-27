@@ -4,6 +4,7 @@ app/__pycache__/*
 *.json
 *.pdf
 *.pyc
+docs/*
 k2pdfopt
 
 !gui/locales/*.json

@@ -352,6 +352,7 @@ def test_a_part_of_the_page_is_always_kept(ready):
 
 def test_drawing_a_block_does_not_move_the_lines(ready):
     drag(ready, (0.5, 0.5), (0.7, 0.2))
+    ready.exclude_action.trigger()
     assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
 
 
@@ -470,12 +471,17 @@ def test_too_many_different_pages_are_explained(ready, fake_k2pdfopt, monkeypatc
 # Leave out a block inside a page
 
 
+def draw_excluded(window, start, end):
+    drag(window, start, end)
+    window.exclude_action.trigger()
+
+
 def test_drawing_a_block_leaves_it_out_of_this_page(
     ready, article, fake_k2pdfopt, wait
 ):
     ready.next_button.click()
     count = len(fake_k2pdfopt.runs())
-    drag(ready, (0.75, 0.5), (0.25, 0.25))  # in any direction
+    draw_excluded(ready, (0.75, 0.5), (0.25, 0.25))  # in any direction
     wait(lambda: len(fake_k2pdfopt.runs()) > count)
     args = fake_k2pdfopt.runs()[-1]
     assert value(args, "-p") == "2"
@@ -492,13 +498,13 @@ def test_drawing_a_block_leaves_it_out_of_this_page(
 
 
 def test_several_blocks_can_be_drawn(ready):
-    drag(ready, (0.2, 0.2), (0.4, 0.3))
-    drag(ready, (0.6, 0.6), (0.8, 0.8))
+    draw_excluded(ready, (0.2, 0.2), (0.4, 0.3))
+    draw_excluded(ready, (0.6, 0.6), (0.8, 0.8))
     assert len(ready.original_view.overlay.blocks) == 2
 
 
 def test_a_block_stays_inside_the_page(ready):
-    drag(ready, (0.5, 0.5), (2, 2))
+    draw_excluded(ready, (0.5, 0.5), (2, 2))
     assert ready.original_view.overlay.blocks[0] == pytest.approx(
         (0.5, 0.5, 0.5, 0.5), abs=0.01
     )
@@ -511,8 +517,8 @@ def test_a_simple_click_draws_nothing(ready, fake_k2pdfopt):
 
 
 def test_a_block_can_be_removed(ready):
-    drag(ready, (0.2, 0.2), (0.4, 0.3))
-    drag(ready, (0.6, 0.6), (0.8, 0.8))
+    draw_excluded(ready, (0.2, 0.2), (0.4, 0.3))
+    draw_excluded(ready, (0.6, 0.6), (0.8, 0.8))
     overlay = ready.original_view.overlay
     cross = overlay.cross(overlay.blocks[0]).center().toPoint()
     QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=cross)
@@ -521,9 +527,9 @@ def test_a_block_can_be_removed(ready):
 
 
 def test_keeping_everything_removes_the_blocks_of_the_page(ready):
-    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    draw_excluded(ready, (0.2, 0.2), (0.4, 0.3))
     ready.next_button.click()
-    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    draw_excluded(ready, (0.2, 0.2), (0.4, 0.3))
     ready.crop_reset_button.click()
     assert ready.original_view.overlay.blocks == []
     assert not ready.crop_reset_button.isVisible()
@@ -532,7 +538,7 @@ def test_keeping_everything_removes_the_blocks_of_the_page(ready):
 
 
 def test_another_article_starts_without_blocks(ready, article):
-    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    draw_excluded(ready, (0.2, 0.2), (0.4, 0.3))
     ready.open_file(str(article))
     assert ready.original_view.overlay.blocks == []
 
@@ -892,3 +898,78 @@ def test_the_window_fits_on_a_small_screen(ready):
 
 def test_the_title_gives_the_version(window):
     assert window.windowTitle() == "ReBook 3.0"
+
+
+# Keep a figure whole
+
+
+def draw_figure(window, start, end):
+    drag(window, start, end)
+    window.keep_action.trigger()
+
+
+def test_a_menu_asks_what_to_do_with_a_rectangle(ready, qt, fake_k2pdfopt):
+    drag(ready, (0.2, 0.2), (0.8, 0.5))
+    assert ready.area_menu.isVisible()
+    assert [action.text() for action in ready.area_menu.actions()] == [
+        "Garder entier",
+        "Exclure",
+    ]
+    ready.area_menu.close()
+    qt.processEvents()
+    overlay = ready.original_view.overlay
+    assert overlay.blocks == [] and overlay.figures == []
+    assert overlay.drawn_area is None
+
+
+def test_a_figure_is_kept_whole(ready, fake_k2pdfopt, wait):
+    count = len(fake_k2pdfopt.runs())
+    draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
+    wait(lambda: len(fake_k2pdfopt.runs()) > count)  # preview
+    args = fake_k2pdfopt.runs()[-1]
+    assert "-cbox2" in args and "-p" not in args
+    wait(lambda: ready.result_view.page_count() == 2)  # the page and its copy
+
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    args = fake_k2pdfopt.runs()[-1]
+    assert "-cbox1,3" in args and value(args, "-bpl") == "2"
+
+
+def test_a_figure_of_a_page_left_out_is_ignored(ready, fake_k2pdfopt, wait):
+    draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
+    ready.first_page_box.setValue(2)
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert value(fake_k2pdfopt.runs()[-1], "-p") == "2"
+
+
+def test_figures_change_nothing_when_the_layout_is_kept(ready, fake_k2pdfopt, wait):
+    # the page is already whole
+    ready.choose_document("layout")
+    draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert not any("box" in arg for arg in fake_k2pdfopt.runs()[-1])
+
+
+def test_a_figure_can_be_removed(ready):
+    draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
+    draw_excluded(ready, (0.2, 0.6), (0.8, 0.8))
+    overlay = ready.original_view.overlay
+    cross = overlay.cross(overlay.figures[0]).center().toPoint()
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=cross)
+    assert overlay.figures == [] and len(overlay.blocks) == 1
+
+
+def test_figures_belong_to_their_page_and_article(ready, article):
+    draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
+    ready.next_button.click()
+    assert ready.original_view.overlay.figures == []
+    ready.previous_button.click()
+    assert len(ready.original_view.overlay.figures) == 1
+    ready.crop_reset_button.click()
+    assert ready.original_view.overlay.figures == []
+    draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
+    ready.open_file(str(article))
+    assert ready.original_view.overlay.figures == []

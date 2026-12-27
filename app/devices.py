@@ -261,4 +261,4 @@ def options(identifier):
             "-dpi",
             str(device.dpi),
         ]
-    return args + (["-c"] if device.has_color else [])
+    return args

@@ -15,9 +15,12 @@ class ConversionJob(QThread):
     failed = Signal(object, str, str)  # error code, technical details
     cancelled = Signal(object)
 
-    def __init__(self, k2pdfopt_path, source_path, output_folder, options, parent):
+    def __init__(
+        self, k2pdfopt_path, source_path, output_folder, options, pages, parent
+    ):
         super().__init__(parent)
         self.arguments = (k2pdfopt_path, source_path, output_folder, options)
+        self.pages = pages  # see converter.convert
         self.lock = threading.Lock()
         self.is_cancelled = False
         self.loop = None
@@ -50,7 +53,9 @@ class ConversionJob(QThread):
             self.loop = asyncio.get_running_loop()
             self.task = asyncio.current_task()
         try:
-            return await converter.convert(*self.arguments, self.__read_progress)
+            return await converter.convert(
+                *self.arguments, self.__read_progress, self.pages
+            )
         finally:
             with self.lock:
                 self.loop = None

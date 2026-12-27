@@ -12,6 +12,8 @@ SMALLEST_BLOCK = 6  # pixels: less is a click, not a rectangle
 CROSS_SIZE = 18  # pixels
 LINE_COLOR = QColor("#1a73e8")
 EXCLUDED_COLOR = QColor(90, 90, 90, 150)
+FIGURE_COLOR = QColor("#1e8e3e")
+FIGURE_BACKGROUND = QColor(30, 142, 62, 40)
 
 
 class CropOverlay(QWidget):
@@ -21,14 +23,17 @@ class CropOverlay(QWidget):
     """
 
     changed = Signal()  # when a line is released
-    blocks_changed = Signal()  # when a rectangle is added or removed
+    area_drawn = Signal()  # then add_block, add_figure or forget_drawn_area is expected
+    areas_changed = Signal()  # when a rectangle is added or removed
 
     def __init__(self, parent=None):
         super().__init__(parent)
         # excluded part of the page, from each side
         self.fractions = [0, 0, 0, 0]
-        # excluded rectangles (left, top, width, height), as parts of the page
-        self.blocks = []
+        # rectangles (left, top, width, height), as parts of the page
+        self.blocks = []  # excluded
+        self.figures = []  # kept whole
+        self.drawn_area = None  # waiting to be one or the other
         self.dragged = None
         self.draw_start = None
         self.draw_end = None
@@ -39,10 +44,31 @@ class CropOverlay(QWidget):
         self.fractions = list(fractions)
         self.update()
 
-    def set_blocks(self, blocks):
+    def set_areas(self, blocks, figures):
         """Change the rectangles"""
         self.blocks = list(blocks)
+        self.figures = list(figures)
+        self.drawn_area = None
         self.update()
+
+    def add_block(self):
+        """Exclude the area which has just been drawn"""
+        self.__add_drawn_area(self.blocks)
+
+    def add_figure(self):
+        """Keep whole the area which has just been drawn"""
+        self.__add_drawn_area(self.figures)
+
+    def forget_drawn_area(self):
+        """Do nothing with the area which has just been drawn"""
+        self.drawn_area = None
+        self.update()
+
+    def __add_drawn_area(self, areas):
+        if self.drawn_area is not None:
+            areas.append(self.drawn_area)
+            self.forget_drawn_area()
+            self.areas_changed.emit()
 
     def __block_area(self, block):
         """Rectangle in pixels"""
@@ -62,10 +88,10 @@ class CropOverlay(QWidget):
         return QRectF(left, top, CROSS_SIZE, CROSS_SIZE)
 
     def __cross_at(self, point):
-        """Index of the rectangle whose cross is at a point, or None"""
-        for index in reversed(range(len(self.blocks))):
-            if self.cross(self.blocks[index]).contains(point):
-                return index
+        """Rectangle whose cross is at a point, or None"""
+        for area in reversed(self.blocks + self.figures):
+            if self.cross(area).contains(point):
+                return area
         return None
 
     def __inside(self, point):
@@ -98,9 +124,9 @@ class CropOverlay(QWidget):
             return
         crossed = self.__cross_at(event.position())
         if crossed is not None:
-            del self.blocks[crossed]
+            (self.blocks if crossed in self.blocks else self.figures).remove(crossed)
             self.update()
-            self.blocks_changed.emit()
+            self.areas_changed.emit()
             return
         self.dragged = self.__side_at(event.position())
         if self.dragged is None:
@@ -148,15 +174,13 @@ class CropOverlay(QWidget):
             self.draw_start = self.draw_end = None
             self.update()
             if min(area.width(), area.height()) >= SMALLEST_BLOCK:
-                self.blocks.append(
-                    (
-                        area.left() / self.width(),
-                        area.top() / self.height(),
-                        area.width() / self.width(),
-                        area.height() / self.height(),
-                    )
+                self.drawn_area = (
+                    area.left() / self.width(),
+                    area.top() / self.height(),
+                    area.width() / self.width(),
+                    area.height() / self.height(),
                 )
-                self.blocks_changed.emit()
+                self.area_drawn.emit()
 
     def paintEvent(self, _event):  # pylint: disable=invalid-name
         """Darken what is left out and draw the lines"""
@@ -190,16 +214,27 @@ class CropOverlay(QWidget):
         painter.end()
 
     def __paint_blocks(self, painter):
-        areas = [self.__block_area(block) for block in self.blocks]
+        areas = [
+            (self.__block_area(block), EXCLUDED_COLOR, LINE_COLOR)
+            for block in self.blocks
+        ] + [
+            (self.__block_area(figure), FIGURE_BACKGROUND, FIGURE_COLOR)
+            for figure in self.figures
+        ]
+        if self.drawn_area is not None:
+            areas.append(
+                (self.__block_area(self.drawn_area), EXCLUDED_COLOR, LINE_COLOR)
+            )
         if self.draw_start is not None:
-            areas.append(QRectF(self.draw_start, self.draw_end).normalized())
-        painter.setBrush(EXCLUDED_COLOR)
-        painter.setPen(QPen(LINE_COLOR, 1.5))
-        for area in areas:
+            area = QRectF(self.draw_start, self.draw_end).normalized()
+            areas.append((area, EXCLUDED_COLOR, LINE_COLOR))
+        for area, background, color in areas:
+            painter.setBrush(background)
+            painter.setPen(QPen(color, 2))
             painter.drawRect(area)
-        for block in self.blocks:
+        for block in self.blocks + self.figures:
             cross = self.cross(block)
-            painter.setBrush(LINE_COLOR)
+            painter.setBrush(FIGURE_COLOR if block in self.figures else LINE_COLOR)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(cross)
             painter.setPen(QPen(Qt.GlobalColor.white, 2))

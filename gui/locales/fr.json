@@ -53,10 +53,10 @@
   "error_cannot_write": "Impossible d'enregistrer dans ce dossier. Choisissez-en un autre.",
   "error_cannot_run": "L'outil de conversion ne démarre pas sur cet ordinateur.",
   "error_failed": "Cet article n'a pas pu être converti.",
-  "crop_hint": "Faites glisser les traits bleus pour exclure les bords. Dessinez un rectangle pour exclure un bloc de cette page.",
+  "crop_hint": "Faites glisser les traits bleus pour exclure les bords. Dessinez un rectangle pour exclure un bloc ou garder une figure entière.",
   "crop_reset": "Tout garder",
   "page_only": "Seulement sur cette page",
-  "error_too_many_areas": "On peut exclure {count} zones au maximum. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages.",
+  "error_too_many_areas": "Trop de zones : {count} au maximum, et une figure gardée entière compte double. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages.",
   "margins_found": "En-têtes et pieds de page repérés : ils seront exclus. Vérifiez les traits bleus.",
   "pages": "Pages à convertir",
   "pages_from": "De",
@@ -65,5 +65,10 @@
   "pages_all": "Toutes",
   "pages_list": "Étendue de pages",
   "pages_example": "Par exemple : 1-3, 5, 8",
-  "error_pages": "Vérifiez les pages à convertir, par exemple 1-3, 5, 8. L'article compte {count} pages."
+  "error_pages": "Vérifiez les pages à convertir, par exemple 1-3, 5, 8. L'article compte {count} pages.",
+  "keep_colors": "Garder les couleurs",
+  "no_color": "Cet article est en noir et blanc.",
+  "exclude_area": "Exclure",
+  "keep_area": "Garder entier",
+  "error_cannot_copy": "Impossible de garder des figures entières dans cet article, car son fichier est protégé. Retirez les rectangles verts."
 }

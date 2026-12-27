@@ -147,3 +147,44 @@ def test_pages_are_never_rotated_by_mistake(document):
 
 def test_a_scan_can_be_sideways():
     assert "-rt" not in options("scan")
+
+
+# Figures kept whole
+
+
+def test_a_figure_gets_its_own_copy_of_the_page():
+    common = (PAGE, (0, 72, 0, 0))
+    pages, args = profiles.keep_whole({1: common, 2: common, 3: common}, {}, {2: [(72, 144, 216, 36)]})
+    assert pages == [1, 2, 2, 3]  # the third one only shows the figure
+    assert args == [
+        "-cbox1-2,4", "0.000,1.000,10.000,9.000",
+        "-ibox2", "1.000,2.000,3.000,0.500",
+        "-cbox3", "1.000,2.000,3.000,0.500",
+        "-bpl", "3",
+    ]  # fmt: skip
+
+
+def test_figures_of_a_page_stay_in_order():
+    page = {5: (PAGE, (0, 0, 0, 0))}
+    figures = {5: [(0, 360, 720, 72), (0, 72, 720, 72)]}  # drawn from the bottom
+    pages, args = profiles.keep_whole(page, {}, figures)
+    assert pages == [5, 5, 5]
+    assert value(args, "-cbox2") == "0.000,1.000,10.000,1.000"
+    assert value(args, "-cbox3") == "0.000,5.000,10.000,1.000"
+    assert value(args, "-bpl") == "2-3"
+
+
+def test_blocks_are_still_excluded_with_figures():
+    page = {5: (PAGE, (0, 0, 0, 0))}
+    _pages, args = profiles.keep_whole(
+        page, {5: [(0, 0, 72, 72)]}, {5: [(0, 360, 720, 72)]}
+    )
+    assert ["-ibox1", "0.000,0.000,1.000,1.000"] == args[2:4]
+
+
+def test_too_many_figures_are_refused():
+    page = {1: (PAGE, (0, 0, 0, 0))}
+    figures = [(0, 20 * number, 720, 10) for number in range(16)]
+    with pytest.raises(profiles.TooManyAreas):
+        profiles.keep_whole(page, {}, {1: figures})
+    profiles.keep_whole(page, {}, {1: figures[:15]})

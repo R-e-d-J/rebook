@@ -12,6 +12,8 @@ import shutil
 import sys
 import tempfile
 
+from pypdf import PdfReader, PdfWriter
+
 OUTPUT_SUFFIX = "_k2opt.pdf"
 MARKED_SUFFIX = "_marked.pdf"
 RESULT_NAME = "result.pdf"
@@ -23,7 +25,8 @@ class ConversionError(Exception):
     """The conversion failed
 
     The message can be shown to the user. `code` lets an interface use its own
-    words: missing_source, missing_folder, cannot_run, cannot_write or failed.
+    words: missing_source, missing_folder, cannot_copy, cannot_run, cannot_write or
+    failed.
     """
 
     def __init__(self, message, code="failed"):
@@ -45,11 +48,14 @@ def progress(line):
     return (int(match[1]), int(match[2])) if match else None
 
 
-async def convert(k2pdfopt_path, source_path, output_folder, options, on_line):
+async def convert(
+    k2pdfopt_path, source_path, output_folder, options, on_line, pages=None
+):
     """Convert a file and return the path of the result
 
     The result goes to `output_folder`, or next to the source if it is empty.
-    `on_line` is called with each line written by k2pdfopt.
+    `on_line` is called with each line written by k2pdfopt. If `pages` is given, the
+    document made of these pages, which can be repeated, is converted instead.
     """
     output_folder = output_folder or os.path.dirname(os.path.abspath(source_path))
     if not os.path.isdir(output_folder):
@@ -61,7 +67,9 @@ async def convert(k2pdfopt_path, source_path, output_folder, options, on_line):
     result_path = os.path.join(output_folder, name + OUTPUT_SUFFIX)
 
     with tempfile.TemporaryDirectory(prefix="rebook_") as work_folder:
-        await _run(k2pdfopt_path, source_path, options, work_folder, on_line)
+        await _run(
+            k2pdfopt_path, source_path, options, work_folder, on_line, pages
+        )
         _move(os.path.join(work_folder, RESULT_NAME), result_path)
         marked_path = os.path.join(work_folder, "source" + MARKED_SUFFIX)
         if os.path.exists(marked_path):
@@ -78,7 +86,24 @@ def _move(path, destination):
         ) from error
 
 
-async def _run(k2pdfopt_path, source_path, options, work_folder, on_line):
+def copy_pages(source_path, copy_path, pages):
+    """Write some pages of a PDF, from 1, to another one"""
+    try:
+        reader = PdfReader(source_path)
+        if reader.is_encrypted:
+            reader.decrypt("")  # changes are restricted, but not reading
+        writer = PdfWriter()
+        for number in pages:
+            writer.add_page(reader.pages[number - 1])
+        writer.write(copy_path)
+    except Exception as error:  # pylint: disable=broad-except
+        # damaged files cause all kinds of errors
+        raise ConversionError(
+            "Can't copy the pages of this file\n%r" % error, "cannot_copy"
+        ) from error
+
+
+async def _run(k2pdfopt_path, source_path, options, work_folder, on_line, pages):
     """Run k2pdfopt on a copy of the source and check that there is a result"""
     if not os.path.isfile(source_path):
         raise ConversionError(
@@ -86,8 +111,12 @@ async def _run(k2pdfopt_path, source_path, options, work_folder, on_line):
         )
 
     source_name = "source" + os.path.splitext(source_path)[1].lower()
+    copy_path = os.path.join(work_folder, source_name)
+    if pages is not None:
+        copy_pages(source_path, copy_path, pages)
     try:
-        shutil.copyfile(source_path, os.path.join(work_folder, source_name))
+        if pages is None:
+            shutil.copyfile(source_path, copy_path)
         process = await asyncio.create_subprocess_exec(
             os.path.abspath(k2pdfopt_path),
             source_name,

@@ -53,10 +53,10 @@
   "error_cannot_write": "No se puede guardar en esta carpeta. Elija otra.",
   "error_cannot_run": "La herramienta de conversión no puede iniciarse en este ordenador.",
   "error_failed": "No se ha podido convertir este artículo.",
-  "crop_hint": "Arrastre las líneas azules para excluir los bordes. Dibuje un rectángulo para excluir un bloque de esta página.",
+  "crop_hint": "Arrastre las líneas azules para excluir los bordes. Dibuje un rectángulo para excluir un bloque o conservar entera una figura.",
   "crop_reset": "Conservar todo",
   "page_only": "Solo en esta página",
-  "error_too_many_areas": "Se pueden excluir {count} zonas como máximo. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas.",
+  "error_too_many_areas": "Demasiadas zonas: {count} como máximo, y una figura entera cuenta doble. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas.",
   "margins_found": "Encabezados y pies de página detectados: se excluirán. Compruebe las líneas azules.",
   "pages": "Páginas que convertir",
   "pages_from": "De",
@@ -65,5 +65,10 @@
   "pages_all": "Todas",
   "pages_list": "Intervalo de páginas",
   "pages_example": "Por ejemplo: 1-3, 5, 8",
-  "error_pages": "Compruebe las páginas que convertir, por ejemplo 1-3, 5, 8. El artículo tiene {count} páginas."
+  "error_pages": "Compruebe las páginas que convertir, por ejemplo 1-3, 5, 8. El artículo tiene {count} páginas.",
+  "keep_colors": "Conservar los colores",
+  "no_color": "Este artículo está en blanco y negro.",
+  "exclude_area": "Excluir",
+  "keep_area": "Conservar entero",
+  "error_cannot_copy": "No se pueden conservar enteras las figuras de este artículo porque su archivo está protegido. Quite los rectángulos verdes."
 }
