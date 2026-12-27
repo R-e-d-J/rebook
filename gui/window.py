@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -31,6 +32,7 @@ from gui.crop_view import CropView
 from gui.job import ConversionJob
 from gui.pdf_view import PdfView
 
+NO_MARGINS = [0, 0, 0, 0]
 PREVIEW_DELAY = 300  # ms: wait for the user to finish changing the settings
 
 
@@ -74,6 +76,9 @@ class MainWindow(QMainWindow):
         self.file_path = None
         self.page = 0  # from 0
         self.page_total = 0
+        # excluded part of the pages, from each side: see CropOverlay
+        self.common_margins = NO_MARGINS
+        self.page_margins = {}  # for the pages which have their own
         self.output_folder = ""  # empty: folder of the article
         self.result_path = None
         self.error_details = ""
@@ -233,7 +238,9 @@ class MainWindow(QMainWindow):
         self.crop_reset_button = QPushButton()
         self.crop_reset_button.hide()
         crop = QHBoxLayout()
+        self.page_only_box = QCheckBox()
         crop.addWidget(self.crop_hint, 1)
+        crop.addWidget(self.page_only_box)
         crop.addWidget(self.crop_reset_button)
 
         layout = QVBoxLayout()
@@ -289,6 +296,7 @@ class MainWindow(QMainWindow):
         self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
         self.original_view.overlay.changed.connect(self.__margins_changed)
         self.crop_reset_button.clicked.connect(self.__reset_margins)
+        self.page_only_box.clicked.connect(self.__page_only_changed)
         self.folder_button.clicked.connect(self.__ask_output_folder)
         self.convert_button.clicked.connect(self.__convert)
         self.cancel_button.clicked.connect(lambda: self.convert_job.cancel())
@@ -367,14 +375,52 @@ class MainWindow(QMainWindow):
         self.__translate()
         self.__plan_preview()
 
-    def __margins_changed(self):
-        self.crop_reset_button.setVisible(any(self.original_view.overlay.fractions))
+    def __margins(self, page):
+        """Excluded part of a page"""
+        return self.page_margins.get(page, self.common_margins)
+
+    def __exclusions(self, pages):
+        """k2pdfopt arguments which leave out the margins of these pages"""
+        descriptions = []
+        for page in pages:
+            width, height = self.original_view.page_size(page)
+            left, top, right, bottom = self.__margins(page)
+            descriptions.append(
+                (
+                    (width, height),
+                    (left * width, top * height, right * width, bottom * height),
+                )
+            )
+        return profiles.exclusions(descriptions)
+
+    def __show_margins(self):
+        margins = self.__margins(self.page)
+        self.original_view.overlay.set_fractions(margins)
+        self.page_only_box.setChecked(self.page in self.page_margins)
+        self.crop_reset_button.setVisible(any(margins))
+
+    def __set_margins(self, margins):
+        """Change the margins of this page, or the common ones"""
+        if self.page_only_box.isChecked():
+            self.page_margins[self.page] = margins
+        else:
+            self.page_margins.pop(self.page, None)
+            self.common_margins = margins
+        self.__show_margins()
         self.__set_status(None)
         self.__plan_preview()
 
+    def __margins_changed(self):
+        self.__set_margins(list(self.original_view.overlay.fractions))
+
     def __reset_margins(self):
-        self.original_view.overlay.set_fractions([0, 0, 0, 0])
-        self.__margins_changed()
+        self.__set_margins(NO_MARGINS)
+
+    def __page_only_changed(self, is_page_only):
+        # the page starts from the common margins, or goes back to them
+        self.__set_margins(
+            self.__margins(self.page) if is_page_only else self.common_margins
+        )
 
     # Texts
 
@@ -396,6 +442,7 @@ class MainWindow(QMainWindow):
             (self.result_title, "result"),
             (self.crop_hint, "crop_hint"),
             (self.crop_reset_button, "crop_reset"),
+            (self.page_only_box, "page_only"),
             (self.folder_button, "change_folder"),
             (self.convert_button, "convert"),
             (self.cancel_button, "cancel"),
@@ -492,8 +539,8 @@ class MainWindow(QMainWindow):
         self.change_file_button.setVisible(is_open)
         self.pages.setCurrentWidget(self.main_page if is_open else self.drop_page)
         if is_open:
-            self.original_view.overlay.set_fractions([0, 0, 0, 0])
-            self.crop_reset_button.hide()
+            self.common_margins = NO_MARGINS
+            self.page_margins = {}
             self.__show_page(0)
         self.__translate()
 
@@ -502,6 +549,7 @@ class MainWindow(QMainWindow):
         self.previous_button.setEnabled(page > 0)
         self.next_button.setEnabled(page < self.page_total - 1)
         self.original_view.show_pdf(self.file_path, page)
+        self.__show_margins()
         self.__translate()
         self.__plan_preview()
 
@@ -531,7 +579,9 @@ class MainWindow(QMainWindow):
         self.preview_number += 1
         folder = os.path.join(self.preview_folder.name, str(self.preview_number))
         os.mkdir(folder)
-        self.preview_job = self.__start_job(folder, self.page + 1)
+        self.preview_job = self.__start_job(
+            folder, self.__exclusions([self.page]), self.page + 1
+        )
 
     # Conversion
 
@@ -547,12 +597,17 @@ class MainWindow(QMainWindow):
             self.__set_status("error_no_device")
             self.device_box.setFocus()
             return
+        try:
+            exclusions = self.__exclusions(range(self.page_total))
+        except profiles.TooManyAreas:
+            self.__set_status("error_too_many_areas")
+            return
         self.__cancel_preview()
         if not self.result_view.page_count():
             self.__show_preview_message("converting")
         self.__set_status("converting")
         self.progress.setRange(0, 0)  # unknown until the first page
-        self.convert_job = self.__start_job(self.output_folder, None)
+        self.convert_job = self.__start_job(self.output_folder, exclusions)
         self.__show_converting(True)
 
     def __show_converting(self, is_converting):
@@ -563,12 +618,13 @@ class MainWindow(QMainWindow):
             self.settings_panel,
             self.original_view.overlay,
             self.crop_reset_button,
+            self.page_only_box,
             self.folder_button,
             self.change_file_button,
         ):
             widget.setEnabled(not is_converting)
 
-    def __start_job(self, folder, page):
+    def __start_job(self, folder, exclusions, page=None):
         job = ConversionJob(
             self.k2pdfopt_path,
             self.file_path,
@@ -578,7 +634,7 @@ class MainWindow(QMainWindow):
                 self.device(),
                 self.size_slider.value(),
                 page,
-                self.original_view.margins(),
+                exclusions,
             ),
             self,
         )

@@ -396,3 +396,72 @@ def test_margins_follow_the_size_of_the_window(ready, qt):
         ready.original_view.pages[0][1].pixmap().deviceIndependentSize().width()
     )
     assert ready.original_view.overlay.fractions[1] == pytest.approx(0.2, abs=0.01)
+
+
+# Margins of a single page
+
+
+def test_margins_of_one_page_do_not_change_the_others(ready, fake_k2pdfopt, wait):
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    ready.next_button.click()
+    ready.page_only_box.click()
+    drag(ready, (0.5, 0.1), (0.5, 0.4))
+    ready.previous_button.click()
+    assert not ready.page_only_box.isChecked()
+    assert ready.original_view.overlay.fractions[1] == pytest.approx(0.1, abs=0.01)
+    ready.next_button.click()
+    assert ready.page_only_box.isChecked()
+    assert ready.original_view.overlay.fractions[1] == pytest.approx(0.4, abs=0.01)
+
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    args = fake_k2pdfopt.runs()[-1]
+    assert "-mt" in args and "-ibox2" in args
+
+
+def test_the_preview_uses_the_margins_of_its_page(ready, article, fake_k2pdfopt, wait):
+    ready.next_button.click()
+    ready.page_only_box.click()
+    count = len(fake_k2pdfopt.runs())
+    drag(ready, (0.5, 0), (0.5, 0.5))
+    wait(lambda: len(fake_k2pdfopt.runs()) > count)
+    assert inches(fake_k2pdfopt.runs()[-1], "-mt") == pytest.approx(
+        0.5 * page_height(article) / 72, abs=0.05
+    )
+
+
+def test_a_page_can_go_back_to_the_common_margins(ready):
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    ready.page_only_box.click()
+    drag(ready, (0.5, 0.1), (0.5, 0.4))
+    ready.page_only_box.click()
+    assert ready.original_view.overlay.fractions[1] == pytest.approx(0.1, abs=0.01)
+
+
+def test_keeping_everything_on_one_page_only(ready):
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    ready.page_only_box.click()
+    ready.crop_reset_button.click()
+    assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
+    ready.next_button.click()
+    assert ready.original_view.overlay.fractions[1] == pytest.approx(0.1, abs=0.01)
+    assert ready.crop_reset_button.isVisible()
+
+
+def test_another_article_forgets_the_margins_of_the_pages(ready, article):
+    ready.page_only_box.click()
+    drag(ready, (0.5, 0), (0.5, 0.4))
+    ready.open_file(str(article))
+    assert not ready.page_only_box.isChecked()
+    assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
+
+
+def test_too_many_different_pages_are_explained(ready, fake_k2pdfopt, monkeypatch):
+    monkeypatch.setattr("app.profiles.MAX_AREAS", 0)
+    ready.page_only_box.click()
+    drag(ready, (0.5, 0), (0.5, 0.4))
+    count = len(fake_k2pdfopt.runs())
+    ready.convert_button.click()
+    assert "Seulement sur cette page" in ready.status.text()
+    assert ready.convert_button.isVisible()
+    assert len(fake_k2pdfopt.runs()) == count

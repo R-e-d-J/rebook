@@ -145,16 +145,9 @@ class CropView(PdfView):
         super().resizeEvent(event)
         self.__place_overlay()
 
-    def margins(self):
-        """Excluded margins of the page in points: left, top, right, bottom"""
-        size = self.document.pagePointSize(self.pages[0][0])
-        left, top, right, bottom = self.overlay.fractions
-        return (
-            left * size.width(),
-            top * size.height(),
-            right * size.width(),
-            bottom * size.height(),
-        )
+    def page_size(self, page):
+        """Width and height of a page (from 0), in points"""
+        return self.document.pagePointSize(page).toTuple()
 
     def __place_overlay(self):
         if not self.pages:

@@ -47,6 +47,8 @@
   "error_cannot_write": "The file can't be saved in this folder. Choose another one.",
   "error_cannot_run": "The conversion tool can't start on this computer.",
   "error_failed": "This article could not be converted.",
-  "crop_hint": "Drag the blue lines to leave out headers and footers, on every page.",
-  "crop_reset": "Keep everything"
+  "crop_hint": "Drag the blue lines to leave out headers and footers.",
+  "crop_reset": "Keep everything",
+  "page_only": "Only on this page",
+  "error_too_many_areas": "Too many pages have their own margins. Untick “Only on this page” on some of them."
 }

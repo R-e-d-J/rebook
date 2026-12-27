@@ -63,12 +63,46 @@ def test_devices_have_a_name_and_a_k2pdfopt_code():
     assert None not in devices
 
 
-def test_excluded_margins_are_sent_after_the_mode_which_would_reset_them():
-    args = profiles.options("article", "kp3", margins=(0, 66.24, 0, 63.36))
-    assert value(args, "-mt") == "0.920in"
-    assert value(args, "-mb") == "0.880in"
-    assert "-ml" not in args and "-mr" not in args
+PAGE = (720, 720)  # points: 10 x 10 inches
+
+
+def test_exclusions_are_sent_after_the_mode_which_would_reset_them():
+    args = profiles.options("article", "kp3", exclusions=["-mt", "1.000in"])
     assert args.index("-mt") > args.index("-mode")
+
+
+def test_same_margins_on_every_page():
+    pages = [(PAGE, (0, 72, 0, 36))] * 3
+    assert profiles.exclusions(pages) == ["-mt", "1.000in", "-mb", "0.500in"]
+
+
+def test_nothing_to_exclude():
+    assert profiles.exclusions([(PAGE, (0, 0, 0, 0))] * 3) == []
+
+
+def test_a_page_which_excludes_more_gets_its_own_areas():
+    common, special = (PAGE, (0, 72, 0, 0)), (PAGE, (0, 144, 0, 36))
+    assert profiles.exclusions([common, special, common]) == [
+        "-mt", "1.000in",
+        "-ibox2", "0.000,0.000,10.000,2.000",
+        "-ibox2", "0.000,9.500,10.000,0.500",
+    ]  # fmt: skip
+
+
+def test_a_page_which_excludes_less_keeps_its_content():
+    common, special = (PAGE, (72, 0, 36, 0)), (PAGE, (0, 0, 0, 0))
+    assert profiles.exclusions([common, common, special, common]) == [
+        "-ibox1-2,4", "0.000,0.000,1.000,10.000",
+        "-ibox1-2,4", "9.500,0.000,0.500,10.000",
+    ]  # fmt: skip
+
+
+def test_too_many_areas_are_refused_rather_than_ignored():
+    pages = [(PAGE, (0, 10 + number, 0, 0)) for number in range(33)]
+    assert len(profiles.exclusions(pages)) == 2 + 2 * 32
+    pages.append((PAGE, (0, 100, 0, 0)))
+    with pytest.raises(profiles.TooManyAreas):
+        profiles.exclusions(pages)
 
 
 def test_article_keeps_the_horizontal_lines_of_its_figures():

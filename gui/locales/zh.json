@@ -47,6 +47,8 @@
   "error_cannot_write": "无法保存到此文件夹。请选择其他文件夹。",
   "error_cannot_run": "转换工具无法在此电脑上启动。",
   "error_failed": "无法转换此文章。",
-  "crop_hint": "拖动蓝线，可在所有页面中排除页眉和页脚。",
-  "crop_reset": "全部保留"
+  "crop_hint": "拖动蓝线，可排除页眉和页脚。",
+  "crop_reset": "全部保留",
+  "page_only": "仅限此页",
+  "error_too_many_areas": "单独设置边距的页面过多。请在部分页面上取消勾选“仅限此页”。"
 }
