@@ -70,5 +70,7 @@
   "no_color": "Este artículo está en blanco y negro.",
   "exclude_area": "Excluir",
   "keep_area": "Conservar entero",
-  "error_cannot_copy": "No se pueden conservar enteras las figuras de este artículo porque su archivo está protegido. Quite los rectángulos verdes."
+  "error_cannot_copy": "No se pueden conservar enteras las figuras de este artículo porque su archivo está protegido. Quite los rectángulos verdes.",
+  "turn_area": "Conservar entero, en horizontal",
+  "turn_hint": "Gire su lector para leer esta zona. Si la pantalla también gira, bloquee la rotación en sus ajustes."
 }

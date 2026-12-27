@@ -70,5 +70,7 @@
   "no_color": "This article is in black and white.",
   "exclude_area": "Leave out",
   "keep_area": "Keep whole",
-  "error_cannot_copy": "Figures can't be kept whole in this article, because its file is protected. Remove the green rectangles."
+  "error_cannot_copy": "Figures can't be kept whole in this article, because its file is protected. Remove the green rectangles.",
+  "turn_area": "Keep whole, sideways",
+  "turn_hint": "Turn your e-reader to read this area. If its screen turns too, lock the rotation in its settings."
 }

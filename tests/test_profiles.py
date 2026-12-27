@@ -188,3 +188,63 @@ def test_too_many_figures_are_refused():
     with pytest.raises(profiles.TooManyAreas):
         profiles.keep_whole(page, {}, {1: figures})
     profiles.keep_whole(page, {}, {1: figures[:15]})
+
+
+# Figures turned to fill the screen
+
+
+ONE_PAGE = (PAGE, (0, 0, 0, 0))
+SETTINGS = {"document": "article", "device": "kp3"}
+
+
+def test_without_figures_there_is_one_part():
+    pages = {1: ONE_PAGE, 2: ONE_PAGE}
+    (part,) = profiles.parts(pages, {}, {}, {}, True, **SETTINGS)
+    assert part.pages is None and "-p" not in part.options
+    (part,) = profiles.parts(pages, {}, {}, {}, False, **SETTINGS)
+    assert part.pages is None and value(part.options, "-p") == "1-2"
+
+
+def test_a_turned_figure_follows_the_text_of_its_page():
+    pages = {number: ONE_PAGE for number in (1, 2, 3)}
+    turned = {2: [(72, 144, 360, 36)]}
+    before, figure, after = profiles.parts(pages, {}, {}, turned, True, **SETTINGS)
+    assert (before.pages, figure.pages, after.pages) == ([1, 2], [2], [3])
+    assert [part.is_turned for part in (before, figure, after)] == [False, True, False]
+    # not in the text
+    assert value(before.options, "-ibox2") == "1.000,2.000,5.000,0.500"
+    assert "-bpl" not in before.options
+    # once turned: its top is on the left, its right side at the top
+    assert value(figure.options, "-cbox1") == "2.000,4.000,0.500,5.000"
+    assert value(figure.options, "-f2p") == "-2"
+
+
+def test_turned_and_upright_figures_can_share_a_page():
+    upright, turned = {1: [(0, 360, 720, 72)]}, {1: [(0, 0, 720, 72)]}
+    text, figure = profiles.parts(
+        {1: ONE_PAGE}, {}, upright, turned, True, **SETTINGS
+    )
+    assert text.pages == [1, 1] and value(text.options, "-bpl") == "2"
+    assert figure.is_turned
+
+
+def test_turned_figures_keep_the_colors_and_a_scan_is_straightened():
+    turned = {1: [(0, 0, 720, 72)]}
+    figure = profiles.parts(
+        {1: ONE_PAGE}, {}, {}, turned, True, document="scan", device="kp3", color=True
+    )[1]
+    assert "-c" in figure.options and "-as" in figure.options
+
+
+def test_nothing_is_turned_when_the_layout_is_kept():
+    turned = {1: [(0, 0, 720, 72)]}
+    parts = profiles.parts(
+        {1: ONE_PAGE}, {}, {}, turned, True, document="layout", device="kp3"
+    )
+    assert len(parts) == 1 and not parts[0].is_turned
+
+
+def test_turning_is_only_useful_for_wide_figures():
+    assert profiles.is_better_turned(300, 100)
+    assert not profiles.is_better_turned(300, 290)
+    assert not profiles.is_better_turned(100, 300)

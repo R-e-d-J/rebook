@@ -70,5 +70,7 @@
   "no_color": "Este artigo é a preto e branco.",
   "exclude_area": "Excluir",
   "keep_area": "Manter inteiro",
-  "error_cannot_copy": "Não é possível manter figuras inteiras neste artigo, porque o ficheiro está protegido. Retire os retângulos verdes."
+  "error_cannot_copy": "Não é possível manter figuras inteiras neste artigo, porque o ficheiro está protegido. Retire os retângulos verdes.",
+  "turn_area": "Manter inteiro, na horizontal",
+  "turn_hint": "Rode o seu leitor para ler esta zona. Se o ecrã também rodar, bloqueie a rotação nas definições."
 }

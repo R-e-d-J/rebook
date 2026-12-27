@@ -13,6 +13,7 @@ import sys
 import pytest
 from PIL import Image, ImageDraw
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
 
 from app import converter, profiles
 
@@ -21,7 +22,7 @@ import json, os, sys, time
 args = sys.argv[1:]
 with open({record!r}, "w") as record:
     json.dump({{"args": args, "content": open(args[0]).read(), "cwd": os.getcwd()}}, record)
-print("working")
+print("SOURCE PAGE 1 of 2 (8.3 x 11.7 in)")
 print("a problem", file=sys.stderr)
 behaviour = {behaviour!r}
 if behaviour == "slow":
@@ -63,9 +64,10 @@ def article(tmp_path):
     return path
 
 
-def convert(program, source, folder="", options=(), on_line=lambda line: None):
+def convert(program, source, folder="", options=(), on_progress=lambda *_page: None):
+    parts = [converter.Part(list(options))]
     return asyncio.run(
-        converter.convert(program, str(source), str(folder), list(options), on_line)
+        converter.convert(program, str(source), str(folder), parts, on_progress)
     )
 
 
@@ -124,10 +126,10 @@ def test_djvu_keeps_its_extension(fake, article):
     assert fake.received()["args"][0] == "source.djvu"
 
 
-def test_output_and_errors_are_both_reported(fake, article):
-    lines = []
-    convert(fake(), article, on_line=lines.append)
-    assert sorted(lines) == ["a problem", "working"]
+def test_progress_is_reported(fake, article):
+    pages = []
+    convert(fake(), article, on_progress=lambda *page: pages.append(page))
+    assert pages == [(1, 2)]
 
 
 def test_missing_source_is_an_error(fake, tmp_path):
@@ -169,7 +171,11 @@ def test_cancelling_stops_k2pdfopt_and_cleans_up(fake, article):
         started = asyncio.Event()
         task = asyncio.ensure_future(
             converter.convert(
-                fake("slow"), str(article), "", [], lambda line: started.set()
+                fake("slow"),
+                str(article),
+                "",
+                [converter.Part([])],
+                lambda *_page: started.set(),
             )
         )
         await asyncio.wait_for(started.wait(), 20)
@@ -325,7 +331,98 @@ def test_real_conversion_with_a_figure(two_columns, tmp_path):
     options = profiles.options("article", "kp3", exclusions=args)
     result = asyncio.run(
         converter.convert(
-            K2PDFOPT, str(two_columns), str(tmp_path), options, print, pages
+            K2PDFOPT,
+            str(two_columns),
+            str(tmp_path),
+            [converter.Part(options, pages)],
+            print,
         )
     )
     assert len(PdfReader(result).pages) >= 2
+
+
+# Several parts: some figures are turned
+
+
+def test_pages_can_be_turned(three_pages, tmp_path):
+    copy = tmp_path / "copy.pdf"
+    converter.copy_pages(str(three_pages), str(copy), [2], is_turned=True)
+    assert PdfReader(copy).pages[0].rotation == 270  # its top is on the left
+
+
+def test_the_hidden_edges_of_the_pages_are_not_copied(three_pages, tmp_path):
+    # the areas are measured on the visible page, but some k2pdfopt use all of it
+    writer = PdfWriter(clone_from=str(three_pages))
+    writer.pages[0].cropbox = RectangleObject((10, 20, 90, 280))
+    cropped, copy = tmp_path / "cropped.pdf", tmp_path / "copy.pdf"
+    writer.write(cropped)
+    converter.copy_pages(str(cropped), str(copy), [1])
+    assert tuple(PdfReader(copy).pages[0].mediabox) == (10, 20, 90, 280)
+
+
+def test_parts_are_put_together_in_order(three_pages, fake_k2pdfopt, tmp_path):
+    pages = []
+    parts = [
+        converter.Part(["-a"], [1, 2]),
+        converter.Part(["-b"], [2], is_turned=True),
+        converter.Part(["-c"], [3]),
+    ]
+    result = asyncio.run(
+        converter.convert(
+            fake_k2pdfopt.path,
+            str(three_pages),
+            str(tmp_path),
+            parts,
+            lambda *page: pages.append(page),
+        )
+    )
+    assert widths(result) == [100, 200, 200, 300]
+    assert [page.rotation for page in PdfReader(result).pages] == [0, 0, 270, 0]
+    assert [run[-1] for run in fake_k2pdfopt.runs()] == ["-a", "-b", "-c"]
+    assert pages == [(1, 4), (3, 4), (4, 4)]
+
+
+def blank_and_table(tmp_path):
+    """A blank page, then a page with a black frame"""
+    page = Image.new("L", (600, 800), 255)
+    table = page.copy()
+    ImageDraw.Draw(table).rectangle((50, 300, 550, 450), outline=0, width=5)
+    path = tmp_path / "table.pdf"
+    page.save(path, save_all=True, append_images=[table])
+    return path
+
+
+@needs_k2pdfopt
+def test_a_part_without_text_adds_nothing(tmp_path):
+    # a table can take a whole page
+    path = blank_and_table(tmp_path)
+    options = profiles.options("article", "kp3")
+    parts = [converter.Part(options, [1]), converter.Part(options, [2])]
+    result = asyncio.run(
+        converter.convert(K2PDFOPT, str(path), str(tmp_path), parts, print)
+    )
+    assert len(PdfReader(result).pages) == 1
+
+
+@needs_k2pdfopt
+def test_a_turned_table_fills_one_screen(tmp_path):
+    path = blank_and_table(tmp_path)
+    parts = profiles.parts(
+        {2: ((600, 800), (0, 0, 0, 0))},
+        {},
+        {},
+        {2: [(40, 290, 520, 170)]},
+        False,
+        document="article",
+        device="kp3",
+    )
+    result = asyncio.run(
+        converter.convert(K2PDFOPT, str(path), str(tmp_path), parts, print)
+    )
+    pages = PdfReader(result).pages
+    assert len(pages) == 1
+    image = pages[0].images[0].image.convert("L").resize((300, 400))
+    image = image.point(lambda grey: 255 if grey < 128 else 0)
+    left, top, right, bottom = image.getbbox()
+    assert bottom - top > 2 * (right - left)  # it was wider than tall
+    assert bottom - top > 0.9 * image.height

@@ -3,6 +3,7 @@
 This module does not depend on the graphical interface.
 """
 from app import devices, page_ranges
+from app.converter import Part
 
 # -rt 0: k2pdfopt must not guess the orientation, except for a scan
 DOCUMENT_OPTIONS = {
@@ -18,12 +19,12 @@ DOCUMENT_TYPES = list(DOCUMENT_OPTIONS)
 MAGNIFICATIONS = {1: "0.7", 2: "0.85", 3: None, 4: "1.2", 5: "1.4"}
 DEFAULT_TEXT_SIZE = 3
 POINTS_PER_INCH = 72
+SMALLEST_TURNED_SHAPE = 1.2  # width / height: below, turning gains too little
 MAX_AREAS = 32  # k2pdfopt ignores the next ones
 
 
 class TooManyAreas(Exception):
     """k2pdfopt can't leave out so many different areas"""
-
 
 
 def has_text_size(document):
@@ -126,7 +127,64 @@ def keep_whole(pages, blocks, figures):
     args = []
     for (option, area), numbers in areas.items():
         args += [option + page_ranges.write(numbers), area]
-    return copied_pages, args + ["-bpl", page_ranges.write(figure_pages)]
+    if figure_pages:
+        args += ["-bpl", page_ranges.write(figure_pages)]
+    return copied_pages, args
+
+
+def is_better_turned(width, height):
+    """Whether a figure is clearly larger on the screen once turned"""
+    return width >= SMALLEST_TURNED_SHAPE * height
+
+
+def parts(pages, blocks, figures, turned_figures, is_whole, **settings):
+    """Parts to convert, for `converter.convert`
+
+    `pages`, `blocks` and `figures` are those of `keep_whole`; `turned_figures` are
+    also kept whole, but turned to the left, each on its own screen, after the text of
+    their page. `is_whole` tells that `pages` are all those of the document, and
+    `settings` are given to `options`.
+
+    A turned figure needs other options than the text, so it is a separate part.
+    """
+    # the pages are already whole when the layout is kept
+    has_figures = any(figures.values()) or any(turned_figures.values())
+    if settings["document"] == "layout" or not has_figures:
+        numbers = None if is_whole else list(pages)
+        areas = exclusions(pages, blocks)
+        return [Part(options(pages=numbers, exclusions=areas, **settings))]
+
+    result = []
+    text_blocks = {
+        number: blocks.get(number, []) + turned_figures.get(number, [])
+        for number in pages
+    }
+    text_pages = {}
+
+    def add_text():
+        if text_pages:
+            numbers, areas = keep_whole(text_pages, text_blocks, figures)
+            result.append(Part(options(exclusions=areas, **settings), numbers))
+            text_pages.clear()
+
+    for number, page in pages.items():
+        text_pages[number] = page
+        page_figures = sorted(turned_figures.get(number, []), key=lambda area: area[1])
+        if page_figures:
+            add_text()
+        for area in page_figures:
+            result.append(_turned_part(number, page[0][0], area, settings))
+    add_text()
+    return result
+
+
+def _turned_part(number, page_width, area, settings):
+    left, top, width, height = area
+    areas = ["-cbox1", _area(top, page_width - left - width, height, width)]
+    if settings["document"] == "scan":
+        areas.append("-as")
+    layout = {**settings, "document": "layout"}
+    return Part(options(exclusions=areas, **layout), [number], True)
 
 
 def _side(side, margin, width, height):

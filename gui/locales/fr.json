@@ -70,5 +70,7 @@
   "no_color": "Cet article est en noir et blanc.",
   "exclude_area": "Exclure",
   "keep_area": "Garder entier",
-  "error_cannot_copy": "Impossible de garder des figures entières dans cet article, car son fichier est protégé. Retirez les rectangles verts."
+  "error_cannot_copy": "Impossible de garder des figures entières dans cet article, car son fichier est protégé. Retirez les rectangles verts.",
+  "turn_area": "Garder entier, en paysage",
+  "turn_hint": "Tournez votre liseuse pour lire cette zone. Si son écran pivote aussi, bloquez la rotation dans ses réglages."
 }

@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+from typing import NamedTuple
 
 from pypdf import PdfReader, PdfWriter
 
@@ -19,6 +20,14 @@ MARKED_SUFFIX = "_marked.pdf"
 RESULT_NAME = "result.pdf"
 MESSAGE_LINE_COUNT = 5
 MAX_LINE_LENGTH = 2 ** 20
+
+
+class Part(NamedTuple):
+    """Part of a document which is converted in one run of k2pdfopt"""
+
+    options: list
+    pages: list = None  # from 1, can be repeated; None: all the document
+    is_turned: bool = False  # pages turned to the left
 
 
 class ConversionError(Exception):
@@ -48,14 +57,12 @@ def progress(line):
     return (int(match[1]), int(match[2])) if match else None
 
 
-async def convert(
-    k2pdfopt_path, source_path, output_folder, options, on_line, pages=None
-):
+async def convert(k2pdfopt_path, source_path, output_folder, parts, on_progress):
     """Convert a file and return the path of the result
 
-    The result goes to `output_folder`, or next to the source if it is empty.
-    `on_line` is called with each line written by k2pdfopt. If `pages` is given, the
-    document made of these pages, which can be repeated, is converted instead.
+    The result goes to `output_folder`, or next to the source if it is empty. It is
+    made of the results of all the `parts`, in order. `on_progress` is called with the
+    page being converted, and the page count.
     """
     output_folder = output_folder or os.path.dirname(os.path.abspath(source_path))
     if not os.path.isdir(output_folder):
@@ -67,14 +74,40 @@ async def convert(
     result_path = os.path.join(output_folder, name + OUTPUT_SUFFIX)
 
     with tempfile.TemporaryDirectory(prefix="rebook_") as work_folder:
-        await _run(
-            k2pdfopt_path, source_path, options, work_folder, on_line, pages
-        )
-        _move(os.path.join(work_folder, RESULT_NAME), result_path)
-        marked_path = os.path.join(work_folder, "source" + MARKED_SUFFIX)
+        results = []
+        done = 0
+        total = sum(len(part.pages or []) for part in parts)
+
+        def read_progress(line):
+            page = progress(line)
+            if page:
+                on_progress(done + page[0], total or page[1])
+
+        for number, part in enumerate(parts):
+            folder = os.path.join(work_folder, str(number))
+            os.mkdir(folder)
+            if await _run(k2pdfopt_path, source_path, part, folder, read_progress):
+                results.append(os.path.join(folder, RESULT_NAME))
+            done += len(part.pages or [])
+        _move(_join(results, work_folder), result_path)
+        marked_path = os.path.join(work_folder, "0", "source" + MARKED_SUFFIX)
         if os.path.exists(marked_path):
             _move(marked_path, os.path.join(output_folder, name + MARKED_SUFFIX))
     return result_path
+
+
+def _join(paths, work_folder):
+    """Path of a PDF made of others"""
+    if not paths:
+        raise ConversionError("There is nothing on these pages.")
+    if len(paths) == 1:
+        return paths[0]
+    joined_path = os.path.join(work_folder, RESULT_NAME)
+    writer = PdfWriter()
+    for path in paths:
+        writer.append(path)
+    writer.write(joined_path)
+    return joined_path
 
 
 def _move(path, destination):
@@ -86,15 +119,18 @@ def _move(path, destination):
         ) from error
 
 
-def copy_pages(source_path, copy_path, pages):
-    """Write some pages of a PDF, from 1, to another one"""
+def copy_pages(source_path, copy_path, pages, is_turned=False):
+    """Write some pages of a PDF, from 1, to another one, turned to the left if asked"""
     try:
         reader = PdfReader(source_path)
         if reader.is_encrypted:
             reader.decrypt("")  # changes are restricted, but not reading
         writer = PdfWriter()
         for number in pages:
-            writer.add_page(reader.pages[number - 1])
+            page = writer.add_page(reader.pages[number - 1])
+            page.mediabox = page.cropbox  # only what is visible
+            if is_turned:
+                page.rotate(270)
         writer.write(copy_path)
     except Exception as error:  # pylint: disable=broad-except
         # damaged files cause all kinds of errors
@@ -103,8 +139,11 @@ def copy_pages(source_path, copy_path, pages):
         ) from error
 
 
-async def _run(k2pdfopt_path, source_path, options, work_folder, on_line, pages):
-    """Run k2pdfopt on a copy of the source and check that there is a result"""
+async def _run(k2pdfopt_path, source_path, part, work_folder, on_line):
+    """Run k2pdfopt on a copy of the source and check that there is a result
+
+    Return False if it is empty, because the pages are blank.
+    """
     if not os.path.isfile(source_path):
         raise ConversionError(
             "Can't find the file to convert: " + source_path, "missing_source"
@@ -112,17 +151,17 @@ async def _run(k2pdfopt_path, source_path, options, work_folder, on_line, pages)
 
     source_name = "source" + os.path.splitext(source_path)[1].lower()
     copy_path = os.path.join(work_folder, source_name)
-    if pages is not None:
-        copy_pages(source_path, copy_path, pages)
+    if part.pages is not None:
+        copy_pages(source_path, copy_path, part.pages, part.is_turned)
     try:
-        if pages is None:
+        if part.pages is None:
             shutil.copyfile(source_path, copy_path)
         process = await asyncio.create_subprocess_exec(
             os.path.abspath(k2pdfopt_path),
             source_name,
             "-o",
             RESULT_NAME,
-            *options,
+            *part.options,
             cwd=work_folder,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -147,8 +186,11 @@ async def _run(k2pdfopt_path, source_path, options, work_folder, on_line, pages)
             process.kill()
             await process.wait()
 
+    if return_code == 0 and any(line.startswith("0 pages written") for line in lines):
+        return False
     if return_code != 0 or not os.path.exists(os.path.join(work_folder, RESULT_NAME)):
         raise ConversionError(
             "k2pdfopt could not process this file.\n\n"
             + "\n".join(lines[-MESSAGE_LINE_COUNT:])
         )
+    return True

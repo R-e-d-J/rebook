@@ -8,19 +8,16 @@ from app import converter
 
 
 class ConversionJob(QThread):
-    """One run of k2pdfopt. Each signal gives the job, then its information."""
+    """One conversion. Each signal gives the job, then its information."""
 
     progressed = Signal(object, int, int)
     succeeded = Signal(object, str)
     failed = Signal(object, str, str)  # error code, technical details
     cancelled = Signal(object)
 
-    def __init__(
-        self, k2pdfopt_path, source_path, output_folder, options, pages, parent
-    ):
+    def __init__(self, k2pdfopt_path, source_path, output_folder, parts, parent):
         super().__init__(parent)
-        self.arguments = (k2pdfopt_path, source_path, output_folder, options)
-        self.pages = pages  # see converter.convert
+        self.arguments = (k2pdfopt_path, source_path, output_folder, parts)
         self.lock = threading.Lock()
         self.is_cancelled = False
         self.loop = None
@@ -53,14 +50,10 @@ class ConversionJob(QThread):
             self.loop = asyncio.get_running_loop()
             self.task = asyncio.current_task()
         try:
-            return await converter.convert(
-                *self.arguments, self.__read_progress, self.pages
-            )
+            return await converter.convert(*self.arguments, self.__report_progress)
         finally:
             with self.lock:
                 self.loop = None
 
-    def __read_progress(self, line):
-        progress = converter.progress(line)
-        if progress:
-            self.progressed.emit(self, *progress)
+    def __report_progress(self, page, count):
+        self.progressed.emit(self, page, count)

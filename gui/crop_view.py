@@ -23,7 +23,7 @@ class CropOverlay(QWidget):
     """
 
     changed = Signal()  # when a line is released
-    area_drawn = Signal()  # then add_block, add_figure or forget_drawn_area is expected
+    area_drawn = Signal()  # waiting for add_... or forget_drawn_area
     areas_changed = Signal()  # when a rectangle is added or removed
 
     def __init__(self, parent=None):
@@ -33,7 +33,8 @@ class CropOverlay(QWidget):
         # rectangles (left, top, width, height), as parts of the page
         self.blocks = []  # excluded
         self.figures = []  # kept whole
-        self.drawn_area = None  # waiting to be one or the other
+        self.turned_figures = []  # kept whole, sideways
+        self.drawn_area = None  # waiting to be one of them
         self.dragged = None
         self.draw_start = None
         self.draw_end = None
@@ -44,10 +45,11 @@ class CropOverlay(QWidget):
         self.fractions = list(fractions)
         self.update()
 
-    def set_areas(self, blocks, figures):
+    def set_areas(self, blocks, figures, turned_figures):
         """Change the rectangles"""
         self.blocks = list(blocks)
         self.figures = list(figures)
+        self.turned_figures = list(turned_figures)
         self.drawn_area = None
         self.update()
 
@@ -58,6 +60,10 @@ class CropOverlay(QWidget):
     def add_figure(self):
         """Keep whole the area which has just been drawn"""
         self.__add_drawn_area(self.figures)
+
+    def add_turned_figure(self):
+        """Keep whole and turn the area which has just been drawn"""
+        self.__add_drawn_area(self.turned_figures)
 
     def forget_drawn_area(self):
         """Do nothing with the area which has just been drawn"""
@@ -89,7 +95,7 @@ class CropOverlay(QWidget):
 
     def __cross_at(self, point):
         """Rectangle whose cross is at a point, or None"""
-        for area in reversed(self.blocks + self.figures):
+        for area in reversed(self.blocks + self.figures + self.turned_figures):
             if self.cross(area).contains(point):
                 return area
         return None
@@ -124,7 +130,10 @@ class CropOverlay(QWidget):
             return
         crossed = self.__cross_at(event.position())
         if crossed is not None:
-            (self.blocks if crossed in self.blocks else self.figures).remove(crossed)
+            for areas in (self.blocks, self.figures, self.turned_figures):
+                if crossed in areas:
+                    areas.remove(crossed)
+                    break
             self.update()
             self.areas_changed.emit()
             return
@@ -219,7 +228,7 @@ class CropOverlay(QWidget):
             for block in self.blocks
         ] + [
             (self.__block_area(figure), FIGURE_BACKGROUND, FIGURE_COLOR)
-            for figure in self.figures
+            for figure in self.figures + self.turned_figures
         ]
         if self.drawn_area is not None:
             areas.append(
@@ -232,15 +241,32 @@ class CropOverlay(QWidget):
             painter.setBrush(background)
             painter.setPen(QPen(color, 2))
             painter.drawRect(area)
-        for block in self.blocks + self.figures:
+        for figure in self.turned_figures:
+            self.__paint_turn(painter, self.__block_area(figure).center())
+        for block in self.blocks + self.figures + self.turned_figures:
             cross = self.cross(block)
-            painter.setBrush(FIGURE_COLOR if block in self.figures else LINE_COLOR)
+            painter.setBrush(LINE_COLOR if block in self.blocks else FIGURE_COLOR)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(cross)
             painter.setPen(QPen(Qt.GlobalColor.white, 2))
             lines = cross.adjusted(5.5, 5.5, -5.5, -5.5)
             painter.drawLine(lines.topLeft(), lines.bottomRight())
             painter.drawLine(lines.topRight(), lines.bottomLeft())
+
+    @staticmethod
+    def __paint_turn(painter, center):
+        """Draw a turning arrow"""
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(FIGURE_COLOR)
+        painter.drawEllipse(center, 16, 16)
+        painter.setPen(QPen(Qt.GlobalColor.white, 2.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        circle = QRectF(center.x() - 8, center.y() - 8, 16, 16)
+        painter.drawArc(circle, 90 * 16, 270 * 16)  # from the top, to the left
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(Qt.GlobalColor.white)
+        tip = center + QPointF(7, -8)
+        painter.drawPolygon([tip, tip + QPointF(-8, -5), tip + QPointF(-8, 5)])
 
 
 class CropView(PdfView):

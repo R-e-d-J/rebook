@@ -9,7 +9,7 @@ ReBook turns a scientific article into a PDF which is comfortable to read on an 
 - Reflows the text of articles in one or two columns, books and scanned documents, or keeps the layout
 - Shows each page as it will look on your e-reader
 - Finds headers and footers and leaves them out; you can also leave out margins and blocks with the mouse
-- Keeps the figures and tables you select whole, instead of cutting them into pieces
+- Keeps the figures and tables you select whole, instead of cutting them into pieces, and turns the wide ones sideways if you want, to make them larger
 - Converts the whole article or only some pages
 - Adapts the result to about a hundred e-readers (Kindle, Kobo, PocketBook, Vivlio, Tolino, Nook, Boox, reMarkable, Supernote), in color if the screen allows it
 - Speaks English, French, Spanish, Portuguese and Simplified Chinese

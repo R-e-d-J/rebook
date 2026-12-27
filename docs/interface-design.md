@@ -28,7 +28,13 @@ knowing k2pdfopt.
    blocks inside a page (at most 32 different areas, a limit of k2pdfopt). Headers and
    footers are found automatically from what is printed, not from the words, so scans
    are supported (`app/margins.py`). Choose the pages. The Tkinter interface is removed.
-3. To do – landscape and additional k2pdfopt options for experts.
+   Keep a figure whole: a menu asks what to do with each rectangle. k2pdfopt only keeps
+   an area whole if it is alone on its page, so it receives a temporary copy of the
+   article in which the page is repeated for each figure, just after its text
+   (`profiles.keep_whole`).
+   Turn a wide figure: up to a third larger. It needs other options than the text, so
+   the article is converted in several parts, then put together (`profiles.parts`).
+3. Dropped – the whole article in landscape, and k2pdfopt options for experts.
 4. To do – Mac application with an ARM k2pdfopt, then Windows.
 
 ## Not available

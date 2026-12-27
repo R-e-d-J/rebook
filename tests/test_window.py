@@ -913,6 +913,7 @@ def test_a_menu_asks_what_to_do_with_a_rectangle(ready, qt, fake_k2pdfopt):
     assert ready.area_menu.isVisible()
     assert [action.text() for action in ready.area_menu.actions()] == [
         "Garder entier",
+        "Garder entier, en paysage",
         "Exclure",
     ]
     ready.area_menu.close()
@@ -973,3 +974,53 @@ def test_figures_belong_to_their_page_and_article(ready, article):
     draw_figure(ready, (0.2, 0.2), (0.8, 0.5))
     ready.open_file(str(article))
     assert ready.original_view.overlay.figures == []
+
+
+# Keep a figure whole, sideways
+
+
+def draw_turned_figure(window):
+    drag(window, (0.1, 0.2), (0.9, 0.4))
+    window.turn_action.trigger()
+
+
+def test_turning_is_offered_only_if_it_helps(ready):
+    drag(ready, (0.1, 0.2), (0.9, 0.4))
+    assert ready.turn_action.isVisible()
+    ready.area_menu.close()
+    drag(ready, (0.3, 0.2), (0.6, 0.8))
+    assert not ready.turn_action.isVisible()
+    ready.area_menu.close()
+    ready.choose_document("layout")  # the page stays whole anyway
+    drag(ready, (0.1, 0.2), (0.9, 0.4))
+    assert not ready.turn_action.isVisible()
+
+
+def test_a_turned_figure_is_shown_and_converted(ready, fake_k2pdfopt, wait):
+    draw_turned_figure(ready)
+    assert len(ready.original_view.overlay.turned_figures) == 1
+    assert "Tournez votre liseuse" in ready.status.text()
+    wait(lambda: ready.result_view.page_count() == 2)  # text, then figure
+
+    count = len(fake_k2pdfopt.runs())
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert len(fake_k2pdfopt.runs()) == count + 3
+    assert ready.progress.maximum() == 3
+
+
+def test_a_turned_figure_can_be_removed_and_belongs_to_its_page(ready, article):
+    overlay = ready.original_view.overlay
+    draw_turned_figure(ready)
+    ready.next_button.click()
+    assert overlay.turned_figures == []
+    ready.previous_button.click()
+    cross = overlay.cross(overlay.turned_figures[0]).center().toPoint()
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=cross)
+    assert overlay.turned_figures == []
+    draw_turned_figure(ready)
+    ready.crop_reset_button.click()
+    assert overlay.turned_figures == []
+    draw_turned_figure(ready)
+    ready.open_file(str(article))
+    assert overlay.turned_figures == []
