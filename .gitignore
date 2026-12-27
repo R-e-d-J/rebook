@@ -5,3 +5,6 @@ app/__pycache__/*
 *.pdf
 *.pyc
 k2pdfopt
+
+!gui/locales/*.json
+.venv/

@@ -1,0 +1,29 @@
+# New interface: design
+
+**Goal.** Anyone, including people who are not at ease with computers, can turn a
+scientific article into a file which is comfortable to read on an e-reader, without
+knowing k2pdfopt.
+
+**Principle.** Drop an article, check the preview, convert.
+
+## Decisions
+
+- PySide6 (Qt): Mac, Windows and Linux, drag and drop, PDF display. Swift would be
+  limited to the Mac; Tkinter lacks drag and drop and PDF display.
+- One article at a time.
+- Four document types replace the k2pdfopt options (`app/profiles.py`).
+- The preview really converts the shown page, with the same options as the conversion.
+- The e-reader, folder, language and other choices are remembered.
+- French and English; one JSON file per language (`gui/locales`).
+- `app/` does not depend on the interface; `gui/` contains Qt code only.
+
+## Steps
+
+1. **Done** – open, choose, preview, convert, in French and English.
+2. **Done** – leave out the margins of every page with the mouse. To do: advanced settings; existing settings files. The Tkinter
+   interface can then be removed.
+3. Mac application with an ARM k2pdfopt, then Windows.
+
+## Not available yet
+
+DjVu files, separate crop areas, OCR settings and custom screen sizes: use `rebook2.py`.

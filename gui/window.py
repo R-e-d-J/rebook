@@ -1,0 +1,664 @@
+"""Main window of ReBook: drop an article, check the preview, convert"""
+import os
+import subprocess
+import sys
+import tempfile
+
+from PySide6.QtCore import QLocale, QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QSlider,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import profiles
+from gui import translations
+from gui.crop_view import CropView
+from gui.job import ConversionJob
+from gui.pdf_view import PdfView
+
+PREVIEW_DELAY = 300  # ms: wait for the user to finish changing the settings
+
+
+class DocumentChoice(QFrame):
+    """A document type: a radio button and its explanation"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.button = QRadioButton()
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        self.hint.setIndent(24)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(2)
+        layout.addWidget(self.button)
+        layout.addWidget(self.hint)
+
+    def set_texts(self, title, hint):
+        """Change the texts"""
+        self.button.setText(title)
+        self.button.setAccessibleDescription(hint)
+        self.hint.setText(hint)
+
+    def mousePressEvent(self, event):  # pylint: disable=invalid-name
+        """The whole frame can be clicked"""
+        super().mousePressEvent(event)
+        self.button.setFocus()
+        self.button.click()
+
+
+class MainWindow(QMainWindow):
+    """Main window of ReBook"""
+
+    # pylint: disable=too-many-instance-attributes
+
+    def __init__(self, k2pdfopt_path, settings=None):
+        super().__init__()
+        self.k2pdfopt_path = k2pdfopt_path
+        self.settings = settings or QSettings("ReBook", "ReBook")
+        self.file_path = None
+        self.page = 0  # from 0
+        self.page_total = 0
+        self.output_folder = ""  # empty: folder of the article
+        self.result_path = None
+        self.error_details = ""
+        self.preview_job = None
+        self.convert_job = None
+        self.jobs = set()  # running, including the ones being cancelled
+        self.preview_folder = tempfile.TemporaryDirectory(prefix="rebook_preview_")
+        self.preview_number = 0
+        self.status_message = None  # (key, values)
+        self.drop_message = None
+        self.preview_message = "preview_device"
+
+        self.preview_timer = QTimer(self, singleShot=True, interval=PREVIEW_DELAY)
+        self.preview_timer.timeout.connect(self.__start_preview)
+
+        self.setWindowTitle("ReBook")
+        self.setAcceptDrops(True)
+        self.resize(1080, 760)
+        self.__build()
+        self.__restore_choices()
+        self.__connect()
+
+    # Construction
+
+    def __build(self):
+        self.language_box = QComboBox()
+        for code, name in translations.available().items():
+            self.language_box.addItem(name, code)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.__build_drop_page())
+        self.pages.addWidget(self.__build_main_page())
+
+        self.file_name = QLabel()
+        self.file_name.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        _bold(self.file_name)
+        self.change_file_button = QPushButton()
+        header = QHBoxLayout()
+        header.addWidget(self.file_name, 1)
+        header.addWidget(self.change_file_button)
+        header.addWidget(self.language_box)
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.addLayout(header)
+        layout.addWidget(self.pages, 1)
+        self.setCentralWidget(content)
+        self.change_file_button.hide()
+
+    def __build_drop_page(self):
+        self.drop_page = QFrame()
+        self.drop_page.setFrameShape(QFrame.Shape.StyledPanel)
+        center = Qt.AlignmentFlag.AlignCenter
+        self.drop_title = QLabel(alignment=center)
+        _bold(self.drop_title, 10)
+        self.drop_hint = QLabel(alignment=center)
+        self.drop_error = QLabel(alignment=center)
+        self.drop_error.setWordWrap(True)
+        _bold(self.drop_error)
+        self.choose_file_button = QPushButton()
+        layout = QVBoxLayout(self.drop_page)
+        layout.setSpacing(16)
+        layout.addStretch()
+        layout.addWidget(self.drop_title)
+        layout.addWidget(self.drop_hint)
+        layout.addWidget(self.choose_file_button, 0, center)
+        layout.addWidget(self.drop_error)
+        layout.addStretch()
+        return self.drop_page
+
+    def __build_main_page(self):
+        self.main_page = QWidget()
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        columns.addWidget(self.__build_settings_panel())
+        columns.addLayout(self.__build_preview(), 1)
+        layout = QVBoxLayout(self.main_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(columns, 1)
+        layout.addLayout(self.__build_bottom_bar())
+        return self.main_page
+
+    def __build_settings_panel(self):
+        self.settings_panel = QWidget()
+        self.settings_panel.setFixedWidth(300)
+        layout = QVBoxLayout(self.settings_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.document_title = QLabel()
+        layout.addWidget(self.document_title)
+        self.document_choices = {}
+        self.document_group = QButtonGroup(self)
+        for document in profiles.DOCUMENT_TYPES:
+            choice = DocumentChoice()
+            self.document_choices[document] = choice
+            self.document_group.addButton(choice.button)
+            layout.addWidget(choice)
+
+        self.device_title = QLabel()
+        self.device_box = QComboBox()
+        self.device_title.setBuddy(self.device_box)
+        for code, name in profiles.DEVICES:
+            self.device_box.addItem(name, code)
+        self.device_box.setCurrentIndex(-1)
+        layout.addSpacing(12)
+        layout.addWidget(self.device_title)
+        layout.addWidget(self.device_box)
+
+        self.size_title = QLabel()
+        self.size_slider = QSlider(Qt.Orientation.Horizontal)
+        self.size_slider.setRange(
+            min(profiles.MAGNIFICATIONS), max(profiles.MAGNIFICATIONS)
+        )
+        self.size_slider.setPageStep(1)
+        self.size_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.size_title.setBuddy(self.size_slider)
+        small, large = QLabel("A"), QLabel("A")
+        _bold(large, 6)
+        sizes = QHBoxLayout()
+        sizes.addWidget(small)
+        sizes.addWidget(self.size_slider, 1)
+        sizes.addWidget(large)
+        self.size_hint = QLabel()
+        self.size_hint.setWordWrap(True)
+        layout.addSpacing(12)
+        layout.addWidget(self.size_title)
+        layout.addLayout(sizes)
+        layout.addWidget(self.size_hint)
+        layout.addStretch()
+        return self.settings_panel
+
+    def __build_preview(self):
+        self.original_title, self.result_title = QLabel(), QLabel()
+        self.original_view, self.result_view = CropView(), PdfView()
+        views = QHBoxLayout()
+        for title, view, stretch in (
+            (self.original_title, self.original_view, 4),
+            (self.result_title, self.result_view, 3),
+        ):
+            column = QVBoxLayout()
+            column.addWidget(title)
+            column.addWidget(view, 1)
+            views.addLayout(column, stretch)
+
+        self.previous_button, self.next_button = QPushButton("◀"), QPushButton("▶")
+        self.page_label = QLabel()
+        navigation = QHBoxLayout()
+        navigation.addStretch()
+        navigation.addWidget(self.previous_button)
+        navigation.addWidget(self.page_label)
+        navigation.addWidget(self.next_button)
+        navigation.addStretch()
+
+        self.crop_hint = QLabel()
+        self.crop_hint.setWordWrap(True)
+        self.crop_reset_button = QPushButton()
+        self.crop_reset_button.hide()
+        crop = QHBoxLayout()
+        crop.addWidget(self.crop_hint, 1)
+        crop.addWidget(self.crop_reset_button)
+
+        layout = QVBoxLayout()
+        layout.addLayout(crop)
+        layout.addLayout(views, 1)
+        layout.addLayout(navigation)
+        return layout
+
+    def __build_bottom_bar(self):
+        self.folder_label = QLabel()
+        self.folder_button = QPushButton()
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        _bold(self.status)
+        self.progress = QProgressBar()
+        self.open_result_button = QPushButton()
+        self.show_result_button = QPushButton()
+        self.details_button = QPushButton()
+        self.cancel_button = QPushButton()
+        self.convert_button = QPushButton()
+        self.convert_button.setDefault(True)
+        _bold(self.convert_button, 2)
+
+        folder = QHBoxLayout()
+        folder.addWidget(self.folder_label)
+        folder.addWidget(self.folder_button)
+        folder.addStretch()
+        actions = QHBoxLayout()
+        actions.addWidget(self.status, 1)
+        for widget in (
+            self.progress,
+            self.open_result_button,
+            self.show_result_button,
+            self.details_button,
+            self.cancel_button,
+        ):
+            widget.hide()
+            actions.addWidget(widget)
+        actions.addWidget(self.convert_button)
+        layout = QVBoxLayout()
+        layout.addLayout(folder)
+        layout.addLayout(actions)
+        return layout
+
+    def __connect(self):
+        self.language_box.currentIndexChanged.connect(self.__language_changed)
+        self.choose_file_button.clicked.connect(self.__ask_file)
+        self.change_file_button.clicked.connect(self.__ask_file)
+        self.document_group.buttonClicked.connect(self.__settings_changed)
+        self.device_box.currentIndexChanged.connect(self.__settings_changed)
+        self.size_slider.valueChanged.connect(self.__settings_changed)
+        self.previous_button.clicked.connect(lambda: self.__show_page(self.page - 1))
+        self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
+        self.original_view.overlay.changed.connect(self.__margins_changed)
+        self.crop_reset_button.clicked.connect(self.__reset_margins)
+        self.folder_button.clicked.connect(self.__ask_output_folder)
+        self.convert_button.clicked.connect(self.__convert)
+        self.cancel_button.clicked.connect(lambda: self.convert_job.cancel())
+        self.open_result_button.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.result_path))
+        )
+        self.show_result_button.clicked.connect(
+            lambda: _show_in_folder(self.result_path)
+        )
+        self.details_button.clicked.connect(
+            lambda: QMessageBox.information(
+                self, self.texts["details"], self.error_details
+            )
+        )
+
+    # Choices of the user, remembered from one time to the next
+
+    def __restore_choices(self):
+        language = self.settings.value("language", "")
+        if self.language_box.findData(language) < 0:
+            language = translations.choose(QLocale.system().name())
+        self.language_box.setCurrentIndex(self.language_box.findData(language))
+
+        document = self.settings.value("document", "")
+        if document not in self.document_choices:
+            document = profiles.DOCUMENT_TYPES[0]
+        self.document_choices[document].button.setChecked(True)
+        self.device_box.setCurrentIndex(
+            self.device_box.findData(self.settings.value("device", ""))
+        )
+        self.size_slider.setValue(
+            int(self.settings.value("text_size", profiles.DEFAULT_TEXT_SIZE))
+        )
+        folder = self.settings.value("output_folder", "")
+        self.output_folder = folder if os.path.isdir(folder) else ""
+        self.__translate()
+
+    def device(self):
+        """k2pdfopt code of the e-reader, or None"""
+        return self.device_box.currentData()
+
+    def document(self):
+        """Chosen document type"""
+        for document, choice in self.document_choices.items():
+            if choice.button.isChecked():
+                return document
+        return None
+
+    def choose_device(self, code):
+        """Choose the e-reader from its k2pdfopt code"""
+        self.device_box.setCurrentIndex(self.device_box.findData(code))
+
+    def choose_document(self, document):
+        """Choose the document type"""
+        self.document_choices[document].button.click()
+
+    def choose_language(self, code):
+        """Choose the language of the interface"""
+        self.language_box.setCurrentIndex(self.language_box.findData(code))
+
+    def set_output_folder(self, folder):
+        """Choose where the results are written"""
+        self.output_folder = folder
+        self.settings.setValue("output_folder", folder)
+        self.__translate()
+
+    def __language_changed(self):
+        self.settings.setValue("language", self.language_box.currentData())
+        self.__translate()
+
+    def __settings_changed(self):
+        self.settings.setValue("document", self.document())
+        self.settings.setValue("device", self.device())
+        self.settings.setValue("text_size", self.size_slider.value())
+        self.__set_status(None)  # it was about the previous settings
+        self.__translate()
+        self.__plan_preview()
+
+    def __margins_changed(self):
+        self.crop_reset_button.setVisible(any(self.original_view.overlay.fractions))
+        self.__set_status(None)
+        self.__plan_preview()
+
+    def __reset_margins(self):
+        self.original_view.overlay.set_fractions([0, 0, 0, 0])
+        self.__margins_changed()
+
+    # Texts
+
+    def __text(self, key, **values):
+        return self.texts[key].format(**values)
+
+    def __translate(self):
+        """Write every text again: the language or the state has changed"""
+        self.texts = translations.load(self.language_box.currentData())
+        for widget, key in (
+            (self.drop_title, "drop_title"),
+            (self.drop_hint, "drop_hint"),
+            (self.choose_file_button, "choose_file"),
+            (self.change_file_button, "change_file"),
+            (self.document_title, "document_question"),
+            (self.device_title, "device"),
+            (self.size_title, "text_size"),
+            (self.original_title, "original"),
+            (self.result_title, "result"),
+            (self.crop_hint, "crop_hint"),
+            (self.crop_reset_button, "crop_reset"),
+            (self.folder_button, "change_folder"),
+            (self.convert_button, "convert"),
+            (self.cancel_button, "cancel"),
+            (self.open_result_button, "open"),
+            (self.show_result_button, "show_in_folder"),
+            (self.details_button, "details"),
+        ):
+            widget.setText(self.texts[key])
+        for widget, key in (
+            (self.previous_button, "previous_page"),
+            (self.next_button, "next_page"),
+            (self.language_box, "language"),
+        ):
+            widget.setToolTip(self.texts[key])
+            widget.setAccessibleName(self.texts[key])
+        for document, choice in self.document_choices.items():
+            choice.set_texts(self.texts[document], self.texts[document + "_hint"])
+        self.device_box.setPlaceholderText(self.texts["choose_device"])
+
+        has_text_size = profiles.has_text_size(self.document())
+        self.size_slider.setEnabled(has_text_size)
+        self.size_hint.setText("" if has_text_size else self.texts["text_size_fixed"])
+        self.page_label.setText(
+            self.__text("page", page=self.page + 1, count=self.page_total)
+        )
+        self.folder_label.setText(
+            self.__text(
+                "output_folder", folder=self.output_folder or self.texts["same_folder"]
+            )
+        )
+        self.status.setText(self.__message_text(self.status_message))
+        self.drop_error.setText(self.__message_text(self.drop_message))
+        if not self.result_view.page_count():
+            self.result_view.show_message(self.texts[self.preview_message])
+
+    def __message_text(self, message):
+        return self.__text(message[0], **message[1]) if message else ""
+
+    def __set_status(self, key, **values):
+        self.status_message = (key, values) if key else None
+        self.status.setText(self.__message_text(self.status_message))
+        self.open_result_button.setVisible(key == "finished")
+        self.show_result_button.setVisible(key == "finished")
+        self.details_button.setVisible(False)
+
+    # Article
+
+    def dragEnterEvent(self, event):  # pylint: disable=invalid-name
+        """Accept a file, except during a conversion"""
+        if event.mimeData().hasUrls() and self.convert_job is None:
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):  # pylint: disable=invalid-name
+        """Open the dropped file"""
+        paths = [url.toLocalFile() for url in event.mimeData().urls()]
+        if paths and paths[0] and self.convert_job is None:
+            event.acceptProposedAction()
+            self.open_file(paths[0])
+
+    def __ask_file(self):
+        folder = os.path.dirname(self.file_path) if self.file_path else ""
+        path, _filter = QFileDialog.getOpenFileName(
+            self,
+            self.texts["choose_file"],
+            folder,
+            self.texts["pdf_files"] + " (*.pdf *.PDF)",
+        )
+        if path:
+            self.open_file(path)
+
+    def open_file(self, path):
+        """Show an article, or explain why it can't be read"""
+        name = os.path.basename(path)
+        document = QPdfDocument(self)
+        error = document.load(path)
+        page_total = document.pageCount()
+        document.close()
+        document.deleteLater()
+
+        self.__cancel_preview()
+        self.__set_status(None)
+        self.drop_message = None
+        if not name.lower().endswith(".pdf"):
+            self.drop_message = ("not_a_pdf", {"name": name})
+        elif error == QPdfDocument.Error.IncorrectPassword:
+            self.drop_message = ("protected_file", {"name": name})
+        elif error != QPdfDocument.Error.None_ or page_total == 0:
+            self.drop_message = ("unreadable_file", {"name": name})
+
+        is_open = self.drop_message is None
+        self.file_path = path if is_open else None
+        self.page_total = page_total if is_open else 0
+        self.file_name.setText(name if is_open else "")
+        self.change_file_button.setVisible(is_open)
+        self.pages.setCurrentWidget(self.main_page if is_open else self.drop_page)
+        if is_open:
+            self.original_view.overlay.set_fractions([0, 0, 0, 0])
+            self.crop_reset_button.hide()
+            self.__show_page(0)
+        self.__translate()
+
+    def __show_page(self, page):
+        self.page = page
+        self.previous_button.setEnabled(page > 0)
+        self.next_button.setEnabled(page < self.page_total - 1)
+        self.original_view.show_pdf(self.file_path, page)
+        self.__translate()
+        self.__plan_preview()
+
+    # Preview: the shown page is really converted
+
+    def __cancel_preview(self):
+        self.preview_timer.stop()
+        if self.preview_job is not None:
+            self.preview_job.cancel()
+            self.preview_job = None
+
+    def __show_preview_message(self, key):
+        self.preview_message = key
+        self.result_view.show_message(self.texts[key])
+
+    def __plan_preview(self):
+        self.__cancel_preview()
+        if self.file_path is None or self.convert_job is not None:
+            return
+        if self.device() is None:
+            self.__show_preview_message("preview_device")
+            return
+        self.__show_preview_message("preview_running")
+        self.preview_timer.start()
+
+    def __start_preview(self):
+        self.preview_number += 1
+        folder = os.path.join(self.preview_folder.name, str(self.preview_number))
+        os.mkdir(folder)
+        self.preview_job = self.__start_job(folder, self.page + 1)
+
+    # Conversion
+
+    def __ask_output_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, self.texts["change_folder"], self.output_folder
+        )
+        if folder:
+            self.set_output_folder(folder)
+
+    def __convert(self):
+        if self.device() is None:
+            self.__set_status("error_no_device")
+            self.device_box.setFocus()
+            return
+        self.__cancel_preview()
+        if not self.result_view.page_count():
+            self.__show_preview_message("converting")
+        self.__set_status("converting")
+        self.progress.setRange(0, 0)  # unknown until the first page
+        self.convert_job = self.__start_job(self.output_folder, None)
+        self.__show_converting(True)
+
+    def __show_converting(self, is_converting):
+        self.progress.setVisible(is_converting)
+        self.cancel_button.setVisible(is_converting)
+        self.convert_button.setVisible(not is_converting)
+        for widget in (
+            self.settings_panel,
+            self.original_view.overlay,
+            self.crop_reset_button,
+            self.folder_button,
+            self.change_file_button,
+        ):
+            widget.setEnabled(not is_converting)
+
+    def __start_job(self, folder, page):
+        job = ConversionJob(
+            self.k2pdfopt_path,
+            self.file_path,
+            folder,
+            profiles.options(
+                self.document(),
+                self.device(),
+                self.size_slider.value(),
+                page,
+                self.original_view.margins(),
+            ),
+            self,
+        )
+        job.progressed.connect(self.__job_progressed)
+        job.succeeded.connect(self.__job_succeeded)
+        job.failed.connect(self.__job_failed)
+        job.cancelled.connect(self.__job_cancelled)
+        self.jobs.add(job)
+        job.start()
+        return job
+
+    # A preview which has been replaced is neither preview_job nor convert_job
+
+    def __job_progressed(self, job, page, count):
+        if job is self.convert_job:
+            self.progress.setRange(0, count)
+            self.progress.setValue(page)
+
+    def __job_succeeded(self, job, result_path):
+        if job is self.convert_job:
+            self.result_path = result_path
+            self.__end_conversion("finished", name=os.path.basename(result_path))
+        elif job is self.preview_job:
+            if not self.result_view.show_pdf(result_path):
+                self.__show_preview_message("preview_failed")
+        self.__forget(job)
+
+    def __job_failed(self, job, code, details):
+        if job is self.convert_job:
+            self.__end_conversion("error_" + code)
+            self.error_details = details
+            self.details_button.show()
+        elif job is self.preview_job:
+            self.__show_preview_message("preview_failed")
+        self.__forget(job)
+
+    def __job_cancelled(self, job):
+        if job is self.convert_job:
+            self.__end_conversion("cancelled")
+        self.__forget(job)
+
+    def __end_conversion(self, key, **values):
+        self.convert_job = None
+        self.__show_converting(False)
+        self.__set_status(key, **values)
+        if not self.result_view.page_count():
+            self.__plan_preview()
+
+    def __forget(self, job):
+        if job is self.preview_job:
+            self.preview_job = None
+        job.wait()
+        self.jobs.discard(job)
+        job.deleteLater()
+
+    def closeEvent(self, event):  # pylint: disable=invalid-name
+        """Stop k2pdfopt before leaving"""
+        self.preview_timer.stop()
+        for job in self.jobs:
+            job.cancel()
+        for job in self.jobs:
+            job.wait()
+        self.result_view.document.close()
+        self.preview_folder.cleanup()
+        self.settings.sync()
+        super().closeEvent(event)
+
+
+def _bold(widget, larger=0):
+    font = widget.font()
+    font.setBold(True)
+    font.setPointSize(font.pointSize() + larger)
+    widget.setFont(font)
+
+
+def _show_in_folder(path):
+    """Show a file in the Finder, or the equivalent"""
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-R", path], check=False)
+    elif sys.platform == "win32":
+        subprocess.run(["explorer", "/select,", os.path.normpath(path)], check=False)
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))

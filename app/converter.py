@@ -7,7 +7,9 @@ only if the expected file has been produced.
 """
 import asyncio
 import os
+import re
 import shutil
+import sys
 import tempfile
 
 OUTPUT_SUFFIX = "_k2opt.pdf"
@@ -18,7 +20,28 @@ MAX_LINE_LENGTH = 2 ** 20
 
 
 class ConversionError(Exception):
-    """The conversion failed; the message can be shown to the user"""
+    """The conversion failed
+
+    The message can be shown to the user. `code` lets an interface use its own
+    words: missing_source, missing_folder, cannot_run, cannot_write or failed.
+    """
+
+    def __init__(self, message, code="failed"):
+        super().__init__(message)
+        self.code = code
+
+
+def find_k2pdfopt(folder):
+    """Path of k2pdfopt: in `folder`, or installed on the computer, or None"""
+    name = "k2pdfopt.exe" if sys.platform == "win32" else "k2pdfopt"
+    path = os.path.join(folder, name)
+    return path if os.path.exists(path) else shutil.which("k2pdfopt")
+
+
+def progress(line):
+    """(page, page count) if this line of k2pdfopt announces a page, or None"""
+    match = re.match(r"SOURCE PAGE (\d+) of (\d+)", line)
+    return (int(match[1]), int(match[2])) if match else None
 
 
 async def convert(k2pdfopt_path, source_path, output_folder, options, on_line):
@@ -29,7 +52,9 @@ async def convert(k2pdfopt_path, source_path, output_folder, options, on_line):
     """
     output_folder = output_folder or os.path.dirname(os.path.abspath(source_path))
     if not os.path.isdir(output_folder):
-        raise ConversionError("The output folder does not exist: " + output_folder)
+        raise ConversionError(
+            "The output folder does not exist: " + output_folder, "missing_folder"
+        )
 
     name = os.path.splitext(os.path.basename(source_path))[0]
     result_path = os.path.join(output_folder, name + OUTPUT_SUFFIX)
@@ -71,7 +96,9 @@ def _move(path, destination):
     try:
         shutil.move(path, destination)
     except OSError as error:
-        raise ConversionError("Can't write %s\n%s" % (destination, error)) from error
+        raise ConversionError(
+            "Can't write %s\n%s" % (destination, error), "cannot_write"
+        ) from error
 
 
 async def _run(
@@ -82,7 +109,9 @@ async def _run(
     `failure` is the beginning of the error message if it did not.
     """
     if not os.path.isfile(source_path):
-        raise ConversionError("Can't find the file to convert: " + source_path)
+        raise ConversionError(
+            "Can't find the file to convert: " + source_path, "missing_source"
+        )
 
     source_name = "source" + os.path.splitext(source_path)[1].lower()
     try:
@@ -98,7 +127,9 @@ async def _run(
             limit=MAX_LINE_LENGTH,
         )
     except OSError as error:
-        raise ConversionError("Can't run k2pdfopt\n%s" % error) from error
+        raise ConversionError(
+            "Can't run k2pdfopt\n%s" % error, "cannot_run"
+        ) from error
 
     lines = []
     try:

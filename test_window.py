@@ -1,0 +1,398 @@
+"""The Qt window, used as a person would"""
+import os
+import time
+
+import pytest
+from PIL import Image
+
+pytest.importorskip("PySide6.QtPdf")
+
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
+from PySide6.QtGui import QDropEvent
+from PySide6.QtPdf import QPdfDocument
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from gui.window import MainWindow
+
+
+@pytest.fixture(scope="session")
+def qt():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def wait(qt):
+    def wait_for(condition, timeout=20):
+        deadline = time.time() + timeout
+        while not condition():
+            assert time.time() < deadline, "timeout"
+            qt.processEvents()
+            time.sleep(0.005)
+
+    return wait_for
+
+
+@pytest.fixture
+def article(tmp_path):
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    pages = [Image.new("L", (600, 800), shade) for shade in (255, 200)]
+    path = folder / "article.pdf"
+    pages[0].save(path, save_all=True, append_images=pages[1:])
+    return path
+
+
+@pytest.fixture
+def open_window(qt, tmp_path, fake_k2pdfopt):
+    windows = []
+
+    def build(language="fr"):
+        settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+        if language:
+            settings.setValue("language", language)
+        window = MainWindow(fake_k2pdfopt.path, settings)
+        window.show()
+        windows.append(window)
+        return window
+
+    yield build
+    for window in windows:
+        window.close()
+
+
+@pytest.fixture
+def window(open_window):
+    return open_window()
+
+
+@pytest.fixture
+def ready(window, article, wait):
+    """Window with an article and an e-reader, preview finished"""
+    window.open_file(str(article))
+    window.choose_device("kp3")
+    wait(lambda: window.result_view.page_count() > 0)
+    return window
+
+
+def value(args, name):
+    return args[args.index(name) + 1]
+
+
+def drop(window, path):
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(str(path))])
+    event = QDropEvent(
+        QPointF(5, 5),
+        Qt.DropAction.CopyAction,
+        data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    window.dropEvent(event)
+
+
+# Choose a file
+
+
+def test_the_window_starts_by_asking_for_a_file(window):
+    assert window.drop_page.isVisible()
+    assert "Déposez" in window.drop_title.text()
+
+
+def test_dropping_an_article_shows_it(window, article):
+    drop(window, article)
+    assert window.main_page.isVisible()
+    assert window.file_name.text() == "article.pdf"
+    assert window.page_label.text() == "Page 1 sur 2"
+    assert window.original_view.page_count() == 1
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "damaged.pdf"])
+def test_an_unreadable_file_is_explained(window, tmp_path, name):
+    path = tmp_path / name
+    path.write_text("not a PDF")
+    drop(window, path)
+    assert window.drop_page.isVisible()
+    assert name in window.drop_error.text()
+
+
+# Preview
+
+
+def test_no_preview_before_an_e_reader_is_chosen(window, article, fake_k2pdfopt, wait):
+    window.open_file(str(article))
+    wait(lambda: not window.preview_timer.isActive())
+    assert fake_k2pdfopt.runs() == []
+    assert "liseuse" in window.result_view.message()
+
+
+def test_preview_converts_only_the_shown_page(ready, fake_k2pdfopt):
+    assert value(fake_k2pdfopt.runs()[-1], "-p") == "1"
+    assert value(fake_k2pdfopt.runs()[-1], "-dev") == "kp3"
+    assert "-wrap+" in fake_k2pdfopt.runs()[-1]
+
+
+def test_changing_a_setting_updates_the_preview(ready, fake_k2pdfopt, wait):
+    ready.choose_document("layout")
+    wait(lambda: "-wrap-" in fake_k2pdfopt.runs()[-1])
+    assert not ready.size_slider.isEnabled()
+    ready.choose_document("article")
+    ready.size_slider.setValue(5)
+    wait(lambda: "-mag" in fake_k2pdfopt.runs()[-1])
+
+
+def test_next_and_previous_page(ready, fake_k2pdfopt, wait):
+    ready.next_button.click()
+    assert ready.page_label.text() == "Page 2 sur 2"
+    assert not ready.next_button.isEnabled()
+    wait(lambda: value(fake_k2pdfopt.runs()[-1], "-p") == "2")
+    ready.previous_button.click()
+    assert ready.page_label.text() == "Page 1 sur 2"
+    assert not ready.previous_button.isEnabled()
+
+
+def test_a_newer_preview_replaces_a_slow_one(window, article, fake_k2pdfopt, wait):
+    fake_k2pdfopt.behave("slow")
+    window.open_file(str(article))
+    window.choose_device("kp3")
+    wait(lambda: len(fake_k2pdfopt.runs()) == 1)
+    fake_k2pdfopt.behave("ok")
+    window.next_button.click()
+    wait(lambda: window.result_view.page_count() > 0)
+    assert value(fake_k2pdfopt.runs()[-1], "-p") == "2"
+
+
+def test_a_failed_preview_is_explained(window, article, fake_k2pdfopt, wait):
+    fake_k2pdfopt.behave("fail")
+    window.open_file(str(article))
+    window.choose_device("kp3")
+    wait(lambda: "aperçu" in window.result_view.message().lower()
+         and window.preview_job is None and fake_k2pdfopt.runs())
+    assert window.result_view.page_count() == 0
+
+
+# Convert
+
+
+def test_convert_needs_an_e_reader(window, article, fake_k2pdfopt):
+    window.open_file(str(article))
+    window.convert_button.click()
+    assert "liseuse" in window.status.text()
+    assert fake_k2pdfopt.runs() == []
+
+
+def test_convert_writes_next_to_the_article_by_default(ready, article, wait):
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert (article.parent / "article_k2opt.pdf").exists()
+    assert "article_k2opt.pdf" in ready.status.text()
+
+
+def test_convert_uses_the_chosen_folder_and_the_whole_article(
+    ready, fake_k2pdfopt, tmp_path, wait
+):
+    folder = tmp_path / "liseuse"
+    folder.mkdir()
+    ready.set_output_folder(str(folder))
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert os.listdir(folder) == ["article_k2opt.pdf"]
+    assert "-p" not in fake_k2pdfopt.runs()[-1]
+
+
+def test_conversion_shows_its_progress_and_can_be_cancelled(
+    ready, fake_k2pdfopt, article, wait
+):
+    fake_k2pdfopt.behave("slow")
+    ready.convert_button.click()
+    wait(lambda: ready.progress.maximum() == 2)
+    assert ready.progress.isVisible() and not ready.convert_button.isVisible()
+    assert not ready.settings_panel.isEnabled()
+    ready.cancel_button.click()
+    wait(lambda: ready.convert_button.isVisible())
+    assert ready.settings_panel.isEnabled()
+    assert "annulée" in ready.status.text()
+    assert os.listdir(article.parent) == ["article.pdf"]
+
+
+def test_a_failed_conversion_is_explained(ready, fake_k2pdfopt, wait):
+    fake_k2pdfopt.behave("fail")
+    ready.convert_button.click()
+    wait(lambda: ready.details_button.isVisible())
+    assert "k2pdfopt" not in ready.status.text()
+    assert "technical reason" in ready.error_details
+    assert not ready.open_result_button.isVisible()
+
+
+def test_closing_the_window_stops_the_conversion(ready, fake_k2pdfopt, wait):
+    fake_k2pdfopt.behave("slow")
+    ready.convert_button.click()
+    wait(lambda: ready.progress.maximum() == 2)
+    job = ready.convert_job
+    ready.close()
+    assert job.isFinished()
+
+
+# Language and memory
+
+
+def test_the_language_can_be_changed_at_any_time(ready):
+    ready.choose_language("en")
+    assert ready.convert_button.text() == "Convert"
+    assert ready.page_label.text() == "Page 1 of 2"
+    ready.choose_language("fr")
+    assert ready.convert_button.text() == "Convertir"
+
+
+def test_choices_are_remembered(ready, open_window, tmp_path):
+    ready.set_output_folder(str(tmp_path))
+    ready.choose_language("en")
+    ready.choose_document("book")
+    ready.size_slider.setValue(4)
+    ready.close()
+    again = open_window(language=None)
+    assert again.device() == "kp3"
+    assert again.document() == "book"
+    assert again.size_slider.value() == 4
+    assert again.output_folder == str(tmp_path)
+    assert again.convert_button.text() == "Convert"
+
+
+def test_a_remembered_folder_which_no_longer_exists_is_forgotten(
+    window, open_window, tmp_path
+):
+    folder = tmp_path / "usb"
+    folder.mkdir()
+    window.set_output_folder(str(folder))
+    window.close()
+    folder.rmdir()
+    assert open_window().output_folder == ""
+
+
+def test_only_the_latest_preview_is_visible(ready, wait):
+    old_pages = [label for _number, label in ready.result_view.pages]
+    ready.next_button.click()
+    assert not any(label.isVisible() for label in old_pages)
+
+
+def test_no_preview_is_announced_during_a_conversion(ready, fake_k2pdfopt):
+    ready.next_button.click()
+    assert "aperçu" in ready.result_view.message()
+    ready.convert_button.click()
+    assert ready.result_view.message() == "Conversion en cours…"
+
+
+def test_changing_a_setting_hides_the_previous_result(ready, wait):
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    ready.size_slider.setValue(5)
+    assert ready.status.text() == ""
+    assert not ready.open_result_button.isVisible()
+
+
+# Leave out headers and footers
+
+
+def drag(window, start, end):
+    """Drag on the original page; positions are fractions of its size"""
+    overlay = window.original_view.overlay
+    size = overlay.size()
+
+    def point(position):
+        return QPoint(
+            min(round(position[0] * size.width()), size.width() - 1),
+            min(round(position[1] * size.height()), size.height() - 1),
+        )
+
+    button = Qt.MouseButton.LeftButton
+    QTest.mousePress(overlay, button, pos=point(start))
+    QTest.mouseMove(overlay, point(end))
+    QTest.mouseRelease(overlay, button, pos=point(end))
+
+
+def inches(args, name):
+    return float(value(args, name).replace("in", ""))
+
+
+def test_dragging_the_bottom_line_leaves_out_the_footer(
+    ready, article, fake_k2pdfopt, wait
+):
+    count = len(fake_k2pdfopt.runs())
+    drag(ready, (0.5, 1), (0.5, 0.9))
+    wait(lambda: len(fake_k2pdfopt.runs()) > count)
+    height = page_height(article)
+    assert inches(fake_k2pdfopt.runs()[-1], "-mb") == pytest.approx(
+        0.1 * height / 72, abs=0.05
+    )
+    assert "-mt" not in fake_k2pdfopt.runs()[-1]
+
+
+def page_height(path):
+    document = QPdfDocument()
+    document.load(str(path))
+    return document.pagePointSize(0).height()
+
+
+def test_each_side_can_be_moved(ready):
+    drag(ready, (0, 0.5), (0.1, 0.5))
+    drag(ready, (0.5, 0), (0.5, 0.2))
+    drag(ready, (1, 0.5), (0.7, 0.5))
+    assert ready.original_view.overlay.fractions == pytest.approx(
+        [0.1, 0.2, 0.3, 0], abs=0.01
+    )
+
+
+def test_a_part_of_the_page_is_always_kept(ready):
+    drag(ready, (0.5, 0), (0.5, 0.99))
+    drag(ready, (0.5, 1), (0.5, 0.01))
+    _left, top, _right, bottom = ready.original_view.overlay.fractions
+    assert top + bottom < 1
+
+
+def test_dragging_elsewhere_changes_nothing(ready):
+    drag(ready, (0.5, 0.5), (0.5, 0.2))
+    assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
+
+
+def test_margins_apply_to_all_the_pages(ready, fake_k2pdfopt, wait):
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    ready.next_button.click()
+    assert ready.original_view.overlay.fractions[1] == pytest.approx(0.1, abs=0.01)
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert "-mt" in fake_k2pdfopt.runs()[-1]
+
+
+def test_margins_can_be_reset(ready, fake_k2pdfopt, wait):
+    assert not ready.crop_reset_button.isVisible()
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    assert ready.crop_reset_button.isVisible()
+    ready.crop_reset_button.click()
+    assert not ready.crop_reset_button.isVisible()
+    count = len(fake_k2pdfopt.runs())
+    wait(lambda: len(fake_k2pdfopt.runs()) > count)
+    assert "-mt" not in fake_k2pdfopt.runs()[-1]
+
+
+def test_another_article_starts_without_margins(ready, article):
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    ready.open_file(str(article))
+    assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
+
+
+def test_margins_cannot_change_during_a_conversion(ready, fake_k2pdfopt):
+    fake_k2pdfopt.behave("slow")
+    ready.convert_button.click()
+    drag(ready, (0.5, 0), (0.5, 0.1))
+    assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
+
+
+def test_margins_follow_the_size_of_the_window(ready, qt):
+    drag(ready, (0.5, 0), (0.5, 0.2))
+    ready.resize(1400, 900)
+    qt.processEvents()
+    assert ready.original_view.overlay.width() == (
+        ready.original_view.pages[0][1].pixmap().deviceIndependentSize().width()
+    )
+    assert ready.original_view.overlay.fractions[1] == pytest.approx(0.2, abs=0.01)

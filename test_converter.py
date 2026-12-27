@@ -268,3 +268,41 @@ def test_preview_of_a_missing_page_says_so(fake, article, tmp_path):
                 fake("nothing"), str(article), 99, [], str(tmp_path / "p.png"), print
             )
         )
+
+
+# What the interface needs to explain what happens
+
+
+@pytest.mark.parametrize(
+    "line, progress",
+    [
+        ("SOURCE PAGE 2 of 8 (8.1 x 10.9 in) ... 4 pages saved", (2, 8)),
+        ("Reading 8 pages from source.pdf ...", None),
+    ],
+)
+def test_progress_is_read_from_the_output(line, progress):
+    assert converter.progress(line) == progress
+
+
+def test_each_kind_of_error_has_a_code(fake, article, tmp_path):
+    def code(*args, **kwargs):
+        with pytest.raises(converter.ConversionError) as error:
+            convert(*args, **kwargs)
+        return error.value.code
+
+    assert code(fake(), tmp_path / "none.pdf") == "missing_source"
+    assert code(fake(), article, tmp_path / "nowhere") == "missing_folder"
+    assert code(str(tmp_path / "absent"), article) == "cannot_run"
+    assert code(fake("nothing"), article) == "failed"
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        locked = tmp_path / "locked"
+        locked.mkdir(mode=0o500)
+        assert code(fake(), article, locked) == "cannot_write"
+
+
+def test_k2pdfopt_next_to_the_application_is_preferred(tmp_path, monkeypatch):
+    monkeypatch.setattr(converter.shutil, "which", lambda name: "/usr/bin/" + name)
+    assert converter.find_k2pdfopt(str(tmp_path)) == "/usr/bin/k2pdfopt"
+    program = tmp_path / "k2pdfopt"
+    program.write_text("")
+    assert converter.find_k2pdfopt(str(tmp_path)) == str(program)
