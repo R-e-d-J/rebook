@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 
-from PySide6.QtCore import QLocale, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QLocale, QSettings, QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import profiles
+from app import devices, profiles
 from gui import translations
 from gui.crop_view import CropView
 from gui.job import ConversionJob
@@ -105,6 +105,7 @@ class MainWindow(QMainWindow):
     # Construction
 
     def __build(self):
+        self.texts = translations.load(translations.FALLBACK)
         self.language_box = QComboBox()
         for code, name in translations.available().items():
             self.language_box.addItem(name, code)
@@ -180,14 +181,15 @@ class MainWindow(QMainWindow):
             layout.addWidget(choice)
 
         self.device_title = QLabel()
-        self.device_box = QComboBox()
-        self.device_title.setBuddy(self.device_box)
-        for code, name in profiles.DEVICES:
-            self.device_box.addItem(name, code)
-        self.device_box.setCurrentIndex(-1)
+        self.brand_box, self.model_box = QComboBox(), QComboBox()
+        self.device_title.setBuddy(self.brand_box)
+        for brand in devices.BRANDS:
+            self.brand_box.addItem(brand, brand)
+        self.brand_box.setCurrentIndex(-1)
         layout.addSpacing(12)
         layout.addWidget(self.device_title)
-        layout.addWidget(self.device_box)
+        layout.addWidget(self.brand_box)
+        layout.addWidget(self.model_box)
 
         self.size_title = QLabel()
         self.size_slider = QSlider(Qt.Orientation.Horizontal)
@@ -291,7 +293,8 @@ class MainWindow(QMainWindow):
         self.choose_file_button.clicked.connect(self.__ask_file)
         self.change_file_button.clicked.connect(self.__ask_file)
         self.document_group.buttonClicked.connect(self.__settings_changed)
-        self.device_box.currentIndexChanged.connect(self.__settings_changed)
+        self.brand_box.currentIndexChanged.connect(self.__brand_changed)
+        self.model_box.currentIndexChanged.connect(self.__settings_changed)
         self.size_slider.valueChanged.connect(self.__settings_changed)
         self.previous_button.clicked.connect(lambda: self.__show_page(self.page - 1))
         self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
@@ -326,9 +329,8 @@ class MainWindow(QMainWindow):
         if document not in self.document_choices:
             document = profiles.DOCUMENT_TYPES[0]
         self.document_choices[document].button.setChecked(True)
-        self.device_box.setCurrentIndex(
-            self.device_box.findData(self.settings.value("device", ""))
-        )
+        self.__list_models()
+        self.choose_device(self.settings.value("device", ""))
         self.size_slider.setValue(
             int(self.settings.value("text_size", profiles.DEFAULT_TEXT_SIZE))
         )
@@ -337,8 +339,8 @@ class MainWindow(QMainWindow):
         self.__translate()
 
     def device(self):
-        """k2pdfopt code of the e-reader, or None"""
-        return self.device_box.currentData()
+        """Identifier of the e-reader, or None"""
+        return self.model_box.currentData()
 
     def document(self):
         """Chosen document type"""
@@ -348,8 +350,32 @@ class MainWindow(QMainWindow):
         return None
 
     def choose_device(self, code):
-        """Choose the e-reader from its k2pdfopt code"""
-        self.device_box.setCurrentIndex(self.device_box.findData(code))
+        """Choose the e-reader from its identifier"""
+        device = devices.find(code)
+        if device is not None:
+            self.brand_box.setCurrentIndex(self.brand_box.findData(device.brand))
+            self.__list_models()
+            self.model_box.setCurrentIndex(self.model_box.findData(code))
+
+    def __list_models(self):
+        """List the models of the brand; none is chosen yet"""
+        with QSignalBlocker(self.model_box):
+            self.model_box.clear()
+            for device in devices.models(self.brand_box.currentData()):
+                self.model_box.addItem(self.__model_name(device), device.identifier)
+            self.model_box.setCurrentIndex(-1)
+            self.model_box.setEnabled(self.model_box.count() > 0)
+
+    def __model_name(self, device):
+        if device.name:
+            return device.name
+        locale = QLocale(self.language_box.currentData())
+        size = locale.toString(device.inches, "f", 0 if device.inches % 1 == 0 else 1)
+        return self.__text("inches_color" if device.has_color else "inches", size=size)
+
+    def __brand_changed(self):
+        self.__list_models()
+        self.__settings_changed()
 
     def choose_document(self, document):
         """Choose the document type"""
@@ -371,7 +397,8 @@ class MainWindow(QMainWindow):
 
     def __settings_changed(self):
         self.settings.setValue("document", self.document())
-        self.settings.setValue("device", self.device())
+        if self.device() is not None:
+            self.settings.setValue("device", self.device())
         self.settings.setValue("text_size", self.size_slider.value())
         self.__set_status(None)  # it was about the previous settings
         self.__translate()
@@ -475,12 +502,21 @@ class MainWindow(QMainWindow):
             (self.previous_button, "previous_page"),
             (self.next_button, "next_page"),
             (self.language_box, "language"),
+            (self.brand_box, "brand"),
+            (self.model_box, "model"),
         ):
             widget.setToolTip(self.texts[key])
             widget.setAccessibleName(self.texts[key])
         for document, choice in self.document_choices.items():
             choice.set_texts(self.texts[document], self.texts[document + "_hint"])
-        self.device_box.setPlaceholderText(self.texts["choose_device"])
+        self.brand_box.setPlaceholderText(self.texts["choose_brand"])
+        self.model_box.setPlaceholderText(self.texts["choose_model"])
+        self.brand_box.setItemText(
+            self.brand_box.findData(devices.OTHER), self.texts["other_brand"]
+        )
+        for index in range(self.model_box.count()):
+            device = devices.find(self.model_box.itemData(index))
+            self.model_box.setItemText(index, self.__model_name(device))
 
         has_text_size = profiles.has_text_size(self.document())
         self.size_slider.setEnabled(has_text_size)
@@ -616,7 +652,8 @@ class MainWindow(QMainWindow):
     def __convert(self):
         if self.device() is None:
             self.__set_status("error_no_device")
-            self.device_box.setFocus()
+            is_brand_chosen = self.brand_box.currentData() is not None
+            (self.model_box if is_brand_chosen else self.brand_box).setFocus()
             return
         try:
             exclusions = self.__exclusions(range(self.page_total))

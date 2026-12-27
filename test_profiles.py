@@ -57,10 +57,9 @@ def test_a_single_page_can_be_converted():
     assert "-p" not in options()
 
 
-def test_devices_have_a_name_and_a_k2pdfopt_code():
-    devices = dict(profiles.DEVICES)
-    assert devices["kp3"] == "Kindle Paperwhite 3"
-    assert None not in devices
+def test_the_device_describes_its_screen():
+    assert value(options(device="kobo-libra-colour"), "-h").endswith("p")
+    assert "-c" in options(device="kobo-libra-colour")
 
 
 PAGE = (720, 720)  # points: 10 x 10 inches
@@ -121,3 +120,13 @@ def test_blocks_count_in_the_limit():
 
 def test_article_keeps_the_horizontal_lines_of_its_figures():
     assert "-ehl" not in options("article")
+
+
+@pytest.mark.parametrize("document", ["article", "book", "layout"])
+def test_pages_are_never_rotated_by_mistake(document):
+    # k2pdfopt guesses wrong when a picture takes most of the page
+    assert value(options(document), "-rt") == "0"
+
+
+def test_a_scan_can_be_sideways():
+    assert "-rt" not in options("scan")

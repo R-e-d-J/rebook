@@ -535,3 +535,61 @@ def test_another_article_starts_without_blocks(ready, article):
     drag(ready, (0.2, 0.2), (0.4, 0.3))
     ready.open_file(str(article))
     assert ready.original_view.overlay.blocks == []
+
+
+# Choose the e-reader: brand, then model
+
+
+def model_names(window):
+    return [window.model_box.itemText(i) for i in range(window.model_box.count())]
+
+
+def test_choosing_a_brand_lists_its_models(window):
+    window.brand_box.setCurrentText("Kobo")
+    assert "Clara Colour (2024)" in model_names(window)
+    assert not any("Paperwhite" in name for name in model_names(window))
+    assert window.device() is None
+
+
+def test_choosing_a_model_starts_the_preview(window, article, fake_k2pdfopt, wait):
+    window.open_file(str(article))
+    window.brand_box.setCurrentText("Kobo")
+    window.model_box.setCurrentText("Clara Colour (2024)")
+    wait(lambda: fake_k2pdfopt.runs())
+    assert "-c" in fake_k2pdfopt.runs()[-1]
+
+
+def test_changing_brand_asks_for_the_model_again(ready):
+    ready.brand_box.setCurrentText("Kobo")
+    assert ready.device() is None
+    ready.convert_button.click()
+    assert "liseuse" in ready.status.text()
+
+
+def test_an_unlisted_device_is_described_by_its_size(window):
+    window.brand_box.setCurrentText("Autre marque")
+    assert "7,8 pouces" in model_names(window)
+    assert "7 pouces, couleur" in model_names(window)
+    window.model_box.setCurrentText("7,8 pouces")
+    window.choose_language("en")
+    assert window.brand_box.currentText() == "Other brand"
+    assert window.model_box.currentText() == "7.8 inches"
+    assert window.device() == "other-7.8"
+
+
+def test_no_resolution_is_shown(window):
+    for index in range(window.brand_box.count()):
+        window.brand_box.setCurrentIndex(index)
+        assert not any("×" in name or "ppi" in name for name in model_names(window))
+
+
+def test_an_unfinished_choice_keeps_the_remembered_device(ready, open_window):
+    ready.brand_box.setCurrentText("Kobo")
+    ready.close()
+    assert open_window().device() == "kp3"
+
+
+def test_the_model_waits_for_the_brand(window):
+    assert not window.model_box.isEnabled()
+    window.brand_box.setCurrentText("Kobo")
+    assert window.model_box.isEnabled()

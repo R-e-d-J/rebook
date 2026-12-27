@@ -2,15 +2,16 @@
 
 This module does not depend on the graphical interface.
 """
-import app.constant as cst
+from app import devices
 
+# -rt 0: k2pdfopt must not guess the orientation, except for a scan
 DOCUMENT_OPTIONS = {
     # -ehl would remove the horizontal lines of the figures
-    "article": ["-wrap+", "-ws", "0.200", "-evl", "1"],
-    "book": ["-wrap+", "-ws", "0.200", "-col", "1"],
+    "article": ["-rt", "0", "-wrap+", "-ws", "0.200", "-evl", "1"],
+    "book": ["-rt", "0", "-wrap+", "-ws", "0.200", "-col", "1"],
     "scan": ["-wrap+", "-ws", "0.200", "-evl", "1", "-ehl", "1", "-as", "-de", "1.5"],
     # each page, without its margins, on one screen
-    "layout": ["-wrap-", "-col", "1", "-f2p", "-2", "-vb", "-2", "-t"],
+    "layout": ["-rt", "0", "-wrap-", "-col", "1", "-f2p", "-2", "-vb", "-2", "-t"],
 }
 DOCUMENT_TYPES = list(DOCUMENT_OPTIONS)
 
@@ -24,13 +25,6 @@ class TooManyAreas(Exception):
     """k2pdfopt can't leave out so many different areas"""
 
 
-# (k2pdfopt code, name) of each e-reader
-DEVICES = [
-    (code, cst.DEVICE_CHOICE_MAP[index])
-    for index, code in cst.DEVICE_ARGUMENT_MAP.items()
-    if code is not None
-]
-
 
 def has_text_size(document):
     """The size of the text can be chosen only if the text is reflowed"""
@@ -42,6 +36,7 @@ def options(
 ):
     """k2pdfopt arguments
 
+    `device` is the identifier of the e-reader (see `devices`).
     `page` (from 1) limits the conversion to one page; `exclusions` comes from the
     function of the same name.
     """
@@ -53,7 +48,7 @@ def options(
     args += exclusions  # after -mode, which resets them
     if page is not None:
         args += ["-p", str(page)]
-    return args + ["-dev", device, "-a-", "-ui-", "-x"]
+    return args + devices.options(device) + ["-a-", "-ui-", "-x"]
 
 
 def exclusions(pages, blocks=None):

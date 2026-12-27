@@ -12,6 +12,8 @@ knowing k2pdfopt.
   limited to the Mac; Tkinter lacks drag and drop and PDF display.
 - One article at a time.
 - Four document types replace the k2pdfopt options (`app/profiles.py`).
+- The e-reader is chosen by brand, then model; unlisted ones by the size of their
+  screen. No resolution is shown. Color screens get a color result (`app/devices.py`).
 - The preview really converts the shown page, with the same options as the conversion.
 - The e-reader, folder, language and other choices are remembered.
 - French, English, Spanish, Portuguese and Simplified Chinese; one JSON file per language (`gui/locales`).
@@ -26,4 +28,4 @@ knowing k2pdfopt.
 
 ## Not available yet
 
-DjVu files, OCR settings and custom screen sizes: use `rebook2.py`.
+DjVu files and OCR settings: use `rebook2.py`.
