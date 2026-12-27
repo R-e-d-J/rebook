@@ -20,10 +20,10 @@ knowing k2pdfopt.
 ## Steps
 
 1. **Done** – open, choose, preview, convert, in French and English.
-2. **Done** – leave out margins with the mouse, on every page or page by page (at most 32 different areas, a limit of k2pdfopt). To do: advanced settings; existing settings files. The Tkinter
+2. **Done** – leave out margins with the mouse, on every page or page by page, and blocks inside a page (at most 32 different areas, a limit of k2pdfopt). To do: advanced settings; existing settings files. The Tkinter
    interface can then be removed.
 3. Mac application with an ARM k2pdfopt, then Windows.
 
 ## Not available yet
 
-DjVu files, separate crop areas, OCR settings and custom screen sizes: use `rebook2.py`.
+DjVu files, OCR settings and custom screen sizes: use `rebook2.py`.

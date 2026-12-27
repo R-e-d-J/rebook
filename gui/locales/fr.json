@@ -47,8 +47,8 @@
   "error_cannot_write": "Impossible d'enregistrer dans ce dossier. Choisissez-en un autre.",
   "error_cannot_run": "L'outil de conversion ne démarre pas sur cet ordinateur.",
   "error_failed": "Cet article n'a pas pu être converti.",
-  "crop_hint": "Faites glisser les traits bleus pour exclure en-têtes et pieds de page.",
+  "crop_hint": "Faites glisser les traits bleus pour exclure les bords. Dessinez un rectangle pour exclure un bloc de cette page.",
   "crop_reset": "Tout garder",
   "page_only": "Seulement sur cette page",
-  "error_too_many_areas": "Trop de pages ont leurs propres marges. Décochez « Seulement sur cette page » sur certaines d'entre elles."
+  "error_too_many_areas": "On peut exclure {count} zones au maximum. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages."
 }

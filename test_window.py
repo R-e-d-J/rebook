@@ -350,8 +350,8 @@ def test_a_part_of_the_page_is_always_kept(ready):
     assert top + bottom < 1
 
 
-def test_dragging_elsewhere_changes_nothing(ready):
-    drag(ready, (0.5, 0.5), (0.5, 0.2))
+def test_drawing_a_block_does_not_move_the_lines(ready):
+    drag(ready, (0.5, 0.5), (0.7, 0.2))
     assert ready.original_view.overlay.fractions == [0, 0, 0, 0]
 
 
@@ -465,3 +465,73 @@ def test_too_many_different_pages_are_explained(ready, fake_k2pdfopt, monkeypatc
     assert "Seulement sur cette page" in ready.status.text()
     assert ready.convert_button.isVisible()
     assert len(fake_k2pdfopt.runs()) == count
+
+
+# Leave out a block inside a page
+
+
+def test_drawing_a_block_leaves_it_out_of_this_page(
+    ready, article, fake_k2pdfopt, wait
+):
+    ready.next_button.click()
+    count = len(fake_k2pdfopt.runs())
+    drag(ready, (0.75, 0.5), (0.25, 0.25))  # in any direction
+    wait(lambda: len(fake_k2pdfopt.runs()) > count)
+    args = fake_k2pdfopt.runs()[-1]
+    assert value(args, "-p") == "2"
+    height = page_height(article) / 72
+    area = [float(number) for number in value(args, "-ibox2").split(",")]
+    assert area[1] == pytest.approx(0.25 * height, abs=0.05)
+    assert area[3] == pytest.approx(0.25 * height, abs=0.05)
+
+    ready.previous_button.click()
+    assert ready.original_view.overlay.blocks == []
+    ready.convert_button.click()
+    wait(lambda: ready.open_result_button.isVisible())
+    assert "-ibox2" in fake_k2pdfopt.runs()[-1]
+
+
+def test_several_blocks_can_be_drawn(ready):
+    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    drag(ready, (0.6, 0.6), (0.8, 0.8))
+    assert len(ready.original_view.overlay.blocks) == 2
+
+
+def test_a_block_stays_inside_the_page(ready):
+    drag(ready, (0.5, 0.5), (2, 2))
+    assert ready.original_view.overlay.blocks[0] == pytest.approx(
+        (0.5, 0.5, 0.5, 0.5), abs=0.01
+    )
+
+
+def test_a_simple_click_draws_nothing(ready, fake_k2pdfopt):
+    drag(ready, (0.5, 0.5), (0.5, 0.5))
+    assert ready.original_view.overlay.blocks == []
+    assert not ready.preview_timer.isActive()
+
+
+def test_a_block_can_be_removed(ready):
+    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    drag(ready, (0.6, 0.6), (0.8, 0.8))
+    overlay = ready.original_view.overlay
+    cross = overlay.cross(overlay.blocks[0]).center().toPoint()
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=cross)
+    assert len(overlay.blocks) == 1
+    assert overlay.blocks[0][0] == pytest.approx(0.6, abs=0.01)
+
+
+def test_keeping_everything_removes_the_blocks_of_the_page(ready):
+    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    ready.next_button.click()
+    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    ready.crop_reset_button.click()
+    assert ready.original_view.overlay.blocks == []
+    assert not ready.crop_reset_button.isVisible()
+    ready.previous_button.click()
+    assert len(ready.original_view.overlay.blocks) == 1
+
+
+def test_another_article_starts_without_blocks(ready, article):
+    drag(ready, (0.2, 0.2), (0.4, 0.3))
+    ready.open_file(str(article))
+    assert ready.original_view.overlay.blocks == []

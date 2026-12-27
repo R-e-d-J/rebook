@@ -47,8 +47,8 @@
   "error_cannot_write": "No se puede guardar en esta carpeta. Elija otra.",
   "error_cannot_run": "La herramienta de conversión no puede iniciarse en este ordenador.",
   "error_failed": "No se ha podido convertir este artículo.",
-  "crop_hint": "Arrastre las líneas azules para excluir encabezados y pies de página.",
+  "crop_hint": "Arrastre las líneas azules para excluir los bordes. Dibuje un rectángulo para excluir un bloque de esta página.",
   "crop_reset": "Conservar todo",
   "page_only": "Solo en esta página",
-  "error_too_many_areas": "Demasiadas páginas tienen sus propios márgenes. Desmarque «Solo en esta página» en algunas de ellas."
+  "error_too_many_areas": "Se pueden excluir {count} zonas como máximo. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas."
 }

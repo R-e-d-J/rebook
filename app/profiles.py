@@ -21,7 +21,7 @@ MAX_AREAS = 32  # k2pdfopt ignores the next ones
 
 
 class TooManyAreas(Exception):
-    """Too many pages have their own margins for k2pdfopt"""
+    """k2pdfopt can't leave out so many different areas"""
 
 
 # (k2pdfopt code, name) of each e-reader
@@ -56,12 +56,15 @@ def options(
     return args + ["-dev", device, "-a-", "-ui-", "-x"]
 
 
-def exclusions(pages):
-    """k2pdfopt arguments which leave out the margins of each page
+def exclusions(pages, blocks=None):
+    """k2pdfopt arguments which leave out parts of the pages
 
     `pages` gives, for each page, its size (width, height) and its margins (left,
     top, right, bottom), in points. What all the pages have in common is excluded
     with margins; the rest with areas, whose number is limited.
+
+    `blocks` gives the areas (left, top, width, height), in points, to leave out of
+    a page, by page number from 1.
     """
     common = [min(margins) for margins in zip(*(margins for _size, margins in pages))]
     args = []
@@ -73,22 +76,30 @@ def exclusions(pages):
     for number, (size, margins) in enumerate(pages, 1):
         for side, margin in enumerate(margins):
             if margin > common[side]:
-                areas.setdefault(_side_area(side, margin, *size), []).append(number)
+                area = _area(*_side(side, margin, *size))
+                areas.setdefault(area, []).append(number)
+    for number, page_blocks in (blocks or {}).items():
+        for block in page_blocks:
+            areas.setdefault(_area(*block), []).append(number)
     if len(areas) > MAX_AREAS:
         raise TooManyAreas
     for area, numbers in areas.items():
-        args += ["-ibox" + _page_list(numbers), area]
+        args += ["-ibox" + _page_list(sorted(numbers)), area]
     return args
 
 
-def _side_area(side, margin, width, height):
-    """Area covered by a margin, as left,top,width,height in inches"""
-    area = (
+def _side(side, margin, width, height):
+    """Area (left, top, width, height) covered by a margin"""
+    return (
         (0, 0, margin, height),
         (0, 0, width, margin),
         (width - margin, 0, margin, height),
         (0, height - margin, width, margin),
     )[side]
+
+
+def _area(*area):
+    """Area in the k2pdfopt format, in inches"""
     return ",".join("%.3f" % (value / POINTS_PER_INCH) for value in area)
 
 

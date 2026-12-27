@@ -1,5 +1,5 @@
-"""Choose the margins to leave out by dragging lines on the page"""
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, Signal
+"""Choose what to leave out of a page: drag its edges, draw rectangles"""
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -8,26 +8,71 @@ from gui.pdf_view import PdfView
 LEFT, TOP, RIGHT, BOTTOM = range(4)
 GRAB_DISTANCE = 12  # pixels
 SMALLEST_PART = 0.2  # of the page, always kept
+SMALLEST_BLOCK = 6  # pixels: less is a click, not a rectangle
+CROSS_SIZE = 18  # pixels
 LINE_COLOR = QColor("#1a73e8")
 EXCLUDED_COLOR = QColor(90, 90, 90, 150)
 
 
 class CropOverlay(QWidget):
-    """Transparent layer over a page, with a line to drag on each side"""
+    """Transparent layer over a page
+
+    There is a line to drag on each side, and rectangles can be drawn anywhere else.
+    """
 
     changed = Signal()  # when a line is released
+    blocks_changed = Signal()  # when a rectangle is added or removed
 
     def __init__(self, parent=None):
         super().__init__(parent)
         # excluded part of the page, from each side
         self.fractions = [0, 0, 0, 0]
+        # excluded rectangles (left, top, width, height), as parts of the page
+        self.blocks = []
         self.dragged = None
+        self.draw_start = None
+        self.draw_end = None
         self.setMouseTracking(True)
 
     def set_fractions(self, fractions):
         """Move the lines"""
         self.fractions = list(fractions)
         self.update()
+
+    def set_blocks(self, blocks):
+        """Change the rectangles"""
+        self.blocks = list(blocks)
+        self.update()
+
+    def __block_area(self, block):
+        """Rectangle in pixels"""
+        left, top, width, height = block
+        return QRectF(
+            left * self.width(),
+            top * self.height(),
+            width * self.width(),
+            height * self.height(),
+        )
+
+    def cross(self, block):
+        """Where to click, in pixels, to remove a rectangle"""
+        corner = self.__block_area(block).topRight()
+        left = min(max(corner.x() - CROSS_SIZE / 2, 0), self.width() - CROSS_SIZE)
+        top = min(max(corner.y() - CROSS_SIZE / 2, 0), self.height() - CROSS_SIZE)
+        return QRectF(left, top, CROSS_SIZE, CROSS_SIZE)
+
+    def __cross_at(self, point):
+        """Index of the rectangle whose cross is at a point, or None"""
+        for index in reversed(range(len(self.blocks))):
+            if self.cross(self.blocks[index]).contains(point):
+                return index
+        return None
+
+    def __inside(self, point):
+        """Closest point of the page"""
+        return QPointF(
+            min(max(point.x(), 0), self.width()), min(max(point.y(), 0), self.height())
+        )
 
     def __position(self, side):
         """Position of a line, in pixels"""
@@ -48,17 +93,32 @@ class CropOverlay(QWidget):
         return side if distances[side] <= GRAB_DISTANCE else None
 
     def mousePressEvent(self, event):  # pylint: disable=invalid-name
-        """Take a line"""
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.dragged = self.__side_at(event.position())
+        """Remove a rectangle, take a line or start a rectangle"""
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        crossed = self.__cross_at(event.position())
+        if crossed is not None:
+            del self.blocks[crossed]
+            self.update()
+            self.blocks_changed.emit()
+            return
+        self.dragged = self.__side_at(event.position())
+        if self.dragged is None:
+            self.draw_start = self.draw_end = self.__inside(event.position())
 
     def mouseMoveEvent(self, event):  # pylint: disable=invalid-name
-        """Move the line, or show that it can be moved"""
+        """Move the line, extend the rectangle, or show what a click would do"""
         point = event.position()
+        if self.draw_start is not None:
+            self.draw_end = self.__inside(point)
+            self.update()
+            return
         if self.dragged is None:
             side = self.__side_at(point)
-            if side is None:
-                self.unsetCursor()
+            if self.__cross_at(point) is not None:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            elif side is None:
+                self.setCursor(Qt.CursorShape.CrossCursor)
             elif side in (LEFT, RIGHT):
                 self.setCursor(Qt.CursorShape.SplitHCursor)
             else:
@@ -77,10 +137,26 @@ class CropOverlay(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):  # pylint: disable=invalid-name
-        """Drop the line"""
-        if self.dragged is not None and event.button() == Qt.MouseButton.LeftButton:
+        """Drop the line or finish the rectangle"""
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self.dragged is not None:
             self.dragged = None
             self.changed.emit()
+        elif self.draw_start is not None:
+            area = QRectF(self.draw_start, self.draw_end).normalized()
+            self.draw_start = self.draw_end = None
+            self.update()
+            if min(area.width(), area.height()) >= SMALLEST_BLOCK:
+                self.blocks.append(
+                    (
+                        area.left() / self.width(),
+                        area.top() / self.height(),
+                        area.width() / self.width(),
+                        area.height() / self.height(),
+                    )
+                )
+                self.blocks_changed.emit()
 
     def paintEvent(self, _event):  # pylint: disable=invalid-name
         """Darken what is left out and draw the lines"""
@@ -110,7 +186,26 @@ class CropOverlay(QWidget):
             QRectF(right - 7, center.y() - 22, 7, 44),
         ):
             painter.drawRoundedRect(handle, 3, 3)
+        self.__paint_blocks(painter)
         painter.end()
+
+    def __paint_blocks(self, painter):
+        areas = [self.__block_area(block) for block in self.blocks]
+        if self.draw_start is not None:
+            areas.append(QRectF(self.draw_start, self.draw_end).normalized())
+        painter.setBrush(EXCLUDED_COLOR)
+        painter.setPen(QPen(LINE_COLOR, 1.5))
+        for area in areas:
+            painter.drawRect(area)
+        for block in self.blocks:
+            cross = self.cross(block)
+            painter.setBrush(LINE_COLOR)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(cross)
+            painter.setPen(QPen(Qt.GlobalColor.white, 2))
+            lines = cross.adjusted(5.5, 5.5, -5.5, -5.5)
+            painter.drawLine(lines.topLeft(), lines.bottomRight())
+            painter.drawLine(lines.topRight(), lines.bottomLeft())
 
 
 class CropView(PdfView):

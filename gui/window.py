@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
         # excluded part of the pages, from each side: see CropOverlay
         self.common_margins = NO_MARGINS
         self.page_margins = {}  # for the pages which have their own
+        self.page_blocks = {}  # excluded rectangles, by page
         self.output_folder = ""  # empty: folder of the article
         self.result_path = None
         self.error_details = ""
@@ -295,7 +296,8 @@ class MainWindow(QMainWindow):
         self.previous_button.clicked.connect(lambda: self.__show_page(self.page - 1))
         self.next_button.clicked.connect(lambda: self.__show_page(self.page + 1))
         self.original_view.overlay.changed.connect(self.__margins_changed)
-        self.crop_reset_button.clicked.connect(self.__reset_margins)
+        self.original_view.overlay.blocks_changed.connect(self.__blocks_changed)
+        self.crop_reset_button.clicked.connect(self.__keep_everything)
         self.page_only_box.clicked.connect(self.__page_only_changed)
         self.folder_button.clicked.connect(self.__ask_output_folder)
         self.convert_button.clicked.connect(self.__convert)
@@ -380,7 +382,7 @@ class MainWindow(QMainWindow):
         return self.page_margins.get(page, self.common_margins)
 
     def __exclusions(self, pages):
-        """k2pdfopt arguments which leave out the margins of these pages"""
+        """k2pdfopt arguments which leave out parts of these pages"""
         descriptions = []
         for page in pages:
             width, height = self.original_view.page_size(page)
@@ -391,13 +393,24 @@ class MainWindow(QMainWindow):
                     (left * width, top * height, right * width, bottom * height),
                 )
             )
-        return profiles.exclusions(descriptions)
+        blocks = {}
+        for page in pages:
+            width, height = self.original_view.page_size(page)
+            blocks[page + 1] = [
+                (left * width, top * height, block_width * width, block_height * height)
+                for left, top, block_width, block_height in self.page_blocks.get(
+                    page, []
+                )
+            ]
+        return profiles.exclusions(descriptions, blocks)
 
-    def __show_margins(self):
+    def __show_exclusions(self):
         margins = self.__margins(self.page)
         self.original_view.overlay.set_fractions(margins)
         self.page_only_box.setChecked(self.page in self.page_margins)
-        self.crop_reset_button.setVisible(any(margins))
+        blocks = self.page_blocks.get(self.page, [])
+        self.original_view.overlay.set_blocks(blocks)
+        self.crop_reset_button.setVisible(any(margins) or bool(blocks))
 
     def __set_margins(self, margins):
         """Change the margins of this page, or the common ones"""
@@ -406,14 +419,21 @@ class MainWindow(QMainWindow):
         else:
             self.page_margins.pop(self.page, None)
             self.common_margins = margins
-        self.__show_margins()
+        self.__show_exclusions()
         self.__set_status(None)
         self.__plan_preview()
 
     def __margins_changed(self):
         self.__set_margins(list(self.original_view.overlay.fractions))
 
-    def __reset_margins(self):
+    def __blocks_changed(self):
+        self.page_blocks[self.page] = list(self.original_view.overlay.blocks)
+        self.__show_exclusions()
+        self.__set_status(None)
+        self.__plan_preview()
+
+    def __keep_everything(self):
+        self.page_blocks.pop(self.page, None)
         self.__set_margins(NO_MARGINS)
 
     def __page_only_changed(self, is_page_only):
@@ -541,6 +561,7 @@ class MainWindow(QMainWindow):
         if is_open:
             self.common_margins = NO_MARGINS
             self.page_margins = {}
+            self.page_blocks = {}
             self.__show_page(0)
         self.__translate()
 
@@ -549,7 +570,7 @@ class MainWindow(QMainWindow):
         self.previous_button.setEnabled(page > 0)
         self.next_button.setEnabled(page < self.page_total - 1)
         self.original_view.show_pdf(self.file_path, page)
-        self.__show_margins()
+        self.__show_exclusions()
         self.__translate()
         self.__plan_preview()
 
@@ -600,7 +621,7 @@ class MainWindow(QMainWindow):
         try:
             exclusions = self.__exclusions(range(self.page_total))
         except profiles.TooManyAreas:
-            self.__set_status("error_too_many_areas")
+            self.__set_status("error_too_many_areas", count=profiles.MAX_AREAS)
             return
         self.__cancel_preview()
         if not self.result_view.page_count():

@@ -105,5 +105,19 @@ def test_too_many_areas_are_refused_rather_than_ignored():
         profiles.exclusions(pages)
 
 
+def test_blocks_are_excluded_from_their_page():
+    pages = [(PAGE, (0, 72, 0, 0))] * 2
+    assert profiles.exclusions(pages, {2: [(72, 144, 216, 36)]}) == [
+        "-mt", "1.000in",
+        "-ibox2", "1.000,2.000,3.000,0.500",
+    ]  # fmt: skip
+
+
+def test_blocks_count_in_the_limit():
+    blocks = {1: [(number, 0, 10, 10) for number in range(33)]}
+    with pytest.raises(profiles.TooManyAreas):
+        profiles.exclusions([(PAGE, (0, 0, 0, 0))], blocks)
+
+
 def test_article_keeps_the_horizontal_lines_of_its_figures():
     assert "-ehl" not in options("article")
