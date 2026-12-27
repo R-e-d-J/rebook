@@ -1,0 +1,270 @@
+"""Run k2pdfopt through app.converter
+
+Most tests use a small fake k2pdfopt which writes down what it receives. The
+last ones use the real program and are skipped when it can't run here.
+"""
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+from PIL import Image, ImageDraw
+
+from app import converter
+
+FAKE = """#!{python}
+import json, os, sys, time
+args = sys.argv[1:]
+with open({record!r}, "w") as record:
+    json.dump({{"args": args, "content": open(args[0]).read(), "cwd": os.getcwd()}}, record)
+print("working")
+print("a problem", file=sys.stderr)
+behaviour = {behaviour!r}
+if behaviour == "slow":
+    sys.stdout.flush()
+    time.sleep(60)
+if behaviour == "nothing":
+    sys.exit(0)
+if "-bmp" in args:
+    open("k2pdfopt_out.png", "w").write("image")
+else:
+    open(args[args.index("-o") + 1], "w").write("converted")
+    if "-sm" in args:
+        open(os.path.splitext(args[0])[0] + "_marked.pdf", "w").write("marked")
+if behaviour == "crash":
+    sys.exit(3)
+"""
+
+
+@pytest.fixture
+def fake(tmp_path):
+    """Build a fake k2pdfopt; `fake.received()` returns what it was given"""
+    record = tmp_path / "record.json"
+
+    def build(behaviour="ok"):
+        path = tmp_path / "fake_k2pdfopt"
+        path.write_text(
+            FAKE.format(python=sys.executable, record=str(record), behaviour=behaviour)
+        )
+        path.chmod(0o755)
+        return str(path)
+
+    build.received = lambda: json.loads(record.read_text())
+    return build
+
+
+@pytest.fixture
+def article(tmp_path):
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    path = folder / "article.pdf"
+    path.write_text("original")
+    return path
+
+
+def convert(program, source, folder="", options=(), on_line=lambda line: None):
+    return asyncio.run(
+        converter.convert(program, str(source), str(folder), list(options), on_line)
+    )
+
+
+def test_result_goes_to_the_output_folder(fake, article, tmp_path):
+    folder = tmp_path / "liseuse"
+    folder.mkdir()
+    result = convert(fake(), article, folder)
+    assert result == str(folder / "article_k2opt.pdf")
+    assert (folder / "article_k2opt.pdf").read_text() == "converted"
+    assert os.listdir(article.parent) == ["article.pdf"]
+
+
+def test_result_goes_next_to_the_source_without_output_folder(fake, article):
+    assert convert(fake(), article) == str(article.parent / "article_k2opt.pdf")
+
+
+def test_marked_source_goes_with_the_result(fake, article, tmp_path):
+    folder = tmp_path / "liseuse"
+    folder.mkdir()
+    convert(fake(), article, folder, ["-sm"])
+    assert (folder / "article_marked.pdf").read_text() == "marked"
+
+
+def test_options_are_passed_on(fake, article):
+    convert(fake(), article, options=["-mode", "def", "-dev", "kp3"])
+    assert fake.received()["args"][-4:] == ["-mode", "def", "-dev", "kp3"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "with space.pdf",
+        "it's 100%b $HOME.pdf",
+        "a;touch hacked;.pdf",
+        "$(touch hacked).pdf",
+        'quote".pdf',
+        "-dash.pdf",
+        "été.pdf",
+    ],
+)
+def test_any_file_name_is_accepted(fake, article, name):
+    source = article.with_name(name)
+    article.rename(source)
+    result = convert(fake(), source)
+    assert os.path.basename(result) == name[:-4] + "_k2opt.pdf"
+    assert fake.received()["content"] == "original"
+    assert fake.received()["args"][0] == "source.pdf"
+    assert not os.path.exists(os.path.join(fake.received()["cwd"], "hacked"))
+    assert sorted(os.listdir(source.parent)) == sorted([name, os.path.basename(result)])
+
+
+def test_djvu_keeps_its_extension(fake, article):
+    source = article.with_suffix(".djvu")
+    article.rename(source)
+    convert(fake(), source)
+    assert fake.received()["args"][0] == "source.djvu"
+
+
+def test_output_and_errors_are_both_reported(fake, article):
+    lines = []
+    convert(fake(), article, on_line=lines.append)
+    assert sorted(lines) == ["a problem", "working"]
+
+
+def test_missing_source_is_an_error(fake, tmp_path):
+    with pytest.raises(converter.ConversionError, match="none.pdf"):
+        convert(fake(), tmp_path / "none.pdf")
+
+
+def test_missing_output_folder_is_an_error(fake, article, tmp_path):
+    with pytest.raises(converter.ConversionError, match="nowhere"):
+        convert(fake(), article, tmp_path / "nowhere")
+
+
+def test_no_result_is_an_error_even_when_k2pdfopt_reports_success(fake, article):
+    with pytest.raises(converter.ConversionError, match="a problem"):
+        convert(fake("nothing"), article)
+
+
+def test_a_crash_is_an_error_and_leaves_no_partial_result(fake, article):
+    with pytest.raises(converter.ConversionError):
+        convert(fake("crash"), article)
+    assert os.listdir(article.parent) == ["article.pdf"]
+
+
+def test_a_failure_keeps_the_previous_result(fake, article):
+    previous = article.parent / "article_k2opt.pdf"
+    previous.write_text("previous")
+    with pytest.raises(converter.ConversionError):
+        convert(fake("crash"), article)
+    assert previous.read_text() == "previous"
+
+
+def test_a_program_that_cannot_start_is_an_error(article, tmp_path):
+    with pytest.raises(converter.ConversionError):
+        convert(str(tmp_path / "absent"), article)
+
+
+def test_cancelling_stops_k2pdfopt_and_cleans_up(fake, article):
+    async def scenario():
+        started = asyncio.Event()
+        task = asyncio.ensure_future(
+            converter.convert(
+                fake("slow"), str(article), "", [], lambda line: started.set()
+            )
+        )
+        await asyncio.wait_for(started.wait(), 20)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 20)
+
+    asyncio.run(scenario())
+    assert not os.path.exists(fake.received()["cwd"])
+    assert os.listdir(article.parent) == ["article.pdf"]
+
+
+def test_preview_writes_the_image(fake, article, tmp_path):
+    image = tmp_path / "preview.png"
+    asyncio.run(
+        converter.preview(fake(), str(article), 3, ["-x"], str(image), lambda line: None)
+    )
+    assert image.read_text() == "image"
+    assert fake.received()["args"] == ["source.pdf", "-bmp", "3", "-x"]
+
+
+# With the real k2pdfopt
+
+
+def real_k2pdfopt():
+    """Path of a k2pdfopt able to run on this computer, or None"""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "k2pdfopt")
+    for path in (here, shutil.which("k2pdfopt")):
+        try:
+            if path and subprocess.run(
+                [path, "-a-", "-ui-", "-x", "-?"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            ).returncode == 0:
+                return path
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+K2PDFOPT = real_k2pdfopt()
+needs_k2pdfopt = pytest.mark.skipif(K2PDFOPT is None, reason="k2pdfopt can't run here")
+END = ["-dev", "kp3", "-a-", "-ui-", "-x"]
+
+
+@pytest.fixture
+def two_columns(tmp_path):
+    """A one page, two columns PDF"""
+    page = Image.new("L", (1240, 1754), 255)
+    draw = ImageDraw.Draw(page)
+    for left in (100, 660):
+        for top in range(120, 1600, 28):
+            draw.text((left, top), "lorem ipsum dolor sit amet " * 3, fill=0)
+    path = tmp_path / "l'article $1 (100%b).pdf"
+    page.save(path, resolution=150)
+    return path
+
+
+@needs_k2pdfopt
+def test_real_conversion(two_columns, tmp_path):
+    folder = tmp_path / "out"
+    folder.mkdir()
+    result = convert(K2PDFOPT, two_columns, folder, ["-mode", "def", "-wrap+"] + END)
+    with open(result, "rb") as pdf:
+        assert pdf.read(5) == b"%PDF-"
+
+
+@needs_k2pdfopt
+def test_real_preview(two_columns, tmp_path):
+    image = tmp_path / "preview.png"
+    asyncio.run(
+        converter.preview(
+            K2PDFOPT, str(two_columns), 1, ["-mode", "def"] + END, str(image), print
+        )
+    )
+    assert Image.open(image).width > 100
+
+
+@needs_k2pdfopt
+def test_real_failure_on_a_damaged_file(tmp_path):
+    source = tmp_path / "damaged.pdf"
+    source.write_text("this is not a PDF")
+    with pytest.raises(converter.ConversionError):
+        convert(K2PDFOPT, source, options=END)
+
+
+def test_preview_of_a_missing_page_says_so(fake, article, tmp_path):
+    with pytest.raises(converter.ConversionError, match="page 99"):
+        asyncio.run(
+            converter.preview(
+                fake("nothing"), str(article), 99, [], str(tmp_path / "p.png"), print
+            )
+        )

@@ -50,6 +50,16 @@ python3 -m tkinter
 
 To run rebook, put k2pdfopt binary and rebook.py into the same directory and run `python3 rebook2.py`
 
+The converted file is written to the output folder, or next to the original if no folder is chosen.
+
+## Tests
+
+```
+python3 -m pytest
+```
+
+The tests open windows for a short time. Those which need k2pdfopt are skipped if it can't run on your computer.
+
 ReBook2 is still under development so, please report any issue.
 
 

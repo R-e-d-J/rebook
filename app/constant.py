@@ -394,7 +394,6 @@ DEVICE_HEIGHT_MAX_VALUE = 3000
 
 CONVERSION_MODE_ARG_NAME = "-mode"  # -mode <mode>
 OUTPUT_PATH_ARG_NAME = "-o"  # -o <namefmt>
-OUTPUT_FILE_SUFFIX = "_k2opt.pdf"
 SCREEN_UNIT_PREFIX = "-screen_unit"
 COLUMN_NUM_ARG_NAME = "-col"  # -col <maxcol>
 MAX_COLUMN_MIN_VALUE = 1

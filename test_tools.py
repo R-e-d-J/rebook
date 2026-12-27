@@ -37,3 +37,20 @@ def test_check_page_nums():
     assert check_page_nums(page_range) == True
     page_range = '2-5e,3-7o,9-' # Page range find on the k2pdfopt official website
     assert check_page_nums(page_range) == True
+
+
+def test_integer_typed_in_a_field_is_accepted():
+    assert is_acceptable_number('3', 'int', 0, 5)
+    assert not is_acceptable_number('6', 'int', 0, 5)
+    assert not is_acceptable_number('', 'int', 0, 5)
+    assert not is_acceptable_number('abc', 'int', 0, 5)
+
+def test_whole_number_typed_in_a_decimal_field_is_accepted():
+    assert is_acceptable_number('1', 'float', 0, 5)
+
+def test_not_a_number_is_refused():
+    assert not is_acceptable_number('nan', 'float', 0, 5)
+
+def test_wrong_page_nums_are_refused():
+    assert not check_page_nums('abc')
+    assert not check_page_nums('1|')

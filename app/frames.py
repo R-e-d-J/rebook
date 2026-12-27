@@ -9,11 +9,13 @@ from tkinter import scrolledtext
 import asyncio
 import json
 import os
+import queue
 import webbrowser
 from PIL import Image, ImageTk
 
 import tools
 import app.constant as cst
+from app import converter
 
 
 class MainFrame(ttk.Frame):
@@ -407,8 +409,8 @@ class MainFrame(ttk.Frame):
         }
 
         self.current_preview_page_index = 0
-        self.background_process = None
         self.background_future = None
+        self.pending_ui_calls = queue.Queue()
 
         labelframe_style = ttk.Style()
         labelframe_style.configure("TLabelframe.Label", font=("arial", 14, "bold"))
@@ -417,7 +419,7 @@ class MainFrame(ttk.Frame):
         self.create_tabs()
 
         # Prepare to run
-        self.thread_loop = asyncio.get_event_loop()
+        self.thread_loop = asyncio.new_event_loop()
         run_loop_thread = Thread(
             target=self.start_loop, args=(self.thread_loop,), daemon=True
         )
@@ -427,6 +429,7 @@ class MainFrame(ttk.Frame):
             self.restore_default_values()
 
         self.log_string("Current directory : " + os.getcwd())
+        self.__run_pending_ui_calls()
 
     def create_tabs(self):
         """Create 'Conversion' and 'Logs' ReBook's tabs"""
@@ -2780,7 +2783,6 @@ class MainFrame(ttk.Frame):
             frame,
             text="Fast preview",
             variable=self.is_fast_preview_checked,
-            command=self.gui_fast_preview,
         )
         fast_preview_check_button.grid(
             column=option_frame_right_part_col_num,
@@ -3145,19 +3147,34 @@ class MainFrame(ttk.Frame):
     def __initialize(self):
         """Simulate a click on every field : execute all the binded method
 
+        Return False if a field contains an invalid page range.
+
         TODO:
             - rename `validate_and_update_page_nums` to `gui_validate_and_update_page_nums`
-            - for i in range (1,10) self.ui_cropbox_margin(i)
         """
-        for method_name in [x for x in dir(self.__class__) if x.startswith("gui_")]:
+        results = [
             getattr(self, method_name)()
-        self.validate_and_update_page_nums()
+            for method_name in dir(self.__class__)
+            if method_name.startswith("gui_")
+        ]
+        results += [self.ui_cropbox_margin(number) for number in range(1, 6)]
+        results.append(self.validate_and_update_page_nums())
+        return False not in results
 
     def __initialize_vars(self, dict_vars):
         """Initialize variables from a dictionnary and build the associated command line"""
         for key, value in dict_vars.items():
-            for i in range(len(value)):
-                self.arg_var_map[key][i].set(value[i])
+            if key not in self.arg_var_map:
+                continue
+            if len(value) == 1 and len(self.arg_var_map[key]) == 2:
+                # older settings file: only the checkbox, or only the value
+                default_value = self.default_var_map[key][1]
+                if isinstance(value[0], bool):
+                    value = [value[0], default_value]
+                else:
+                    value = [value[0] != default_value, value[0]]
+            for variable, new_value in zip(self.arg_var_map[key], value):
+                variable.set(new_value)
         self.__initialize()
         self.__update_command_argument_entry_strvar()
 
@@ -3297,35 +3314,37 @@ class MainFrame(ttk.Frame):
             self.strvar_device_screen_height.set(
                 cst.DEVICE_WIDTH_HEIGHT_DPI_INFO[self.device_combobox.current()][1]
             )
-            self.strvar_device_screen_dpi.set(
-                cst.DEVICE_WIDTH_HEIGHT_DPI_INFO[self.device_combobox.current()][2]
-            )
+            if not self.is_dpi_checked.get():
+                self.strvar_device_screen_dpi.set(
+                    cst.DEVICE_WIDTH_HEIGHT_DPI_INFO[self.device_combobox.current()][2]
+                )
         else:  # "Other type" chosen
-            screen_unit = cst.UNIT_ARGUMENT_MAP[self.unit_combobox.current()]
-
-            width = self.strvar_device_screen_width.get().strip()
-            if tools.is_acceptable_number(
-                width, "int", cst.DEVICE_WIDTH_MIN_VALUE, cst.DEVICE_WIDTH_MAX_VALUE
-            ):
-                width_arg = cst.DEVICE_WIDTH_ARG_NAME + " " + width + screen_unit
-                self.__add_or_update_command_argument(
-                    cst.DEVICE_WIDTH_ARG_NAME, width_arg
-                )
-            else:
-                self.__remove_command_argument(cst.DEVICE_WIDTH_ARG_NAME)
-
-            height = self.strvar_device_screen_height.get().strip()
-            if tools.is_acceptable_number(
-                width, "int", cst.DEVICE_HEIGHT_MIN_VALUE, cst.DEVICE_HEIGHT_MAX_VALUE
-            ):
-                height_arg = cst.DEVICE_HEIGHT_ARG_NAME + " " + height + screen_unit
-                self.__add_or_update_command_argument(
-                    cst.DEVICE_HEIGHT_ARG_NAME, height_arg
-                )
-            else:
-                self.__remove_command_argument(cst.DEVICE_HEIGHT_ARG_NAME)
-
+            self.__update_screen_size_argument(
+                cst.DEVICE_WIDTH_ARG_NAME,
+                self.strvar_device_screen_width.get().strip(),
+                cst.DEVICE_WIDTH_MIN_VALUE,
+                cst.DEVICE_WIDTH_MAX_VALUE,
+            )
+            self.__update_screen_size_argument(
+                cst.DEVICE_HEIGHT_ARG_NAME,
+                self.strvar_device_screen_height.get().strip(),
+                cst.DEVICE_HEIGHT_MIN_VALUE,
+                cst.DEVICE_HEIGHT_MAX_VALUE,
+            )
             self.__remove_command_argument(cst.DEVICE_ARG_NAME)
+
+    def __update_screen_size_argument(self, arg_name, size, min_pixels, max_pixels):
+        """Update the width or the height. The limits only make sense in pixels."""
+        unit = cst.UNIT_ARGUMENT_MAP[self.unit_combobox.current()]
+        if unit == "p":
+            is_valid = tools.is_acceptable_number(size, "int", min_pixels, max_pixels)
+        else:
+            is_valid = tools.is_acceptable_number(size, "float", 0.01, max_pixels)
+
+        if is_valid:
+            self.__add_or_update_command_argument(arg_name, arg_name + " " + size + unit)
+        else:
+            self.__remove_command_argument(arg_name)
 
     def gui_mode_cbox(self, binded_event=None):  # pylint: disable=unused-argument
         """Manage `Mode` options"""
@@ -3341,7 +3360,7 @@ class MainFrame(ttk.Frame):
         """Manage `Max Column` options"""
         nb_column = self.strvar_column_num.get().strip()
         if self.is_column_num_checked.get() and tools.is_acceptable_number(
-            nb_column, "int", cst.MAX_COLUMN_MIN_VALUE, cst.MAX_COLUMN_MIN_VALUE
+            nb_column, "int", cst.MAX_COLUMN_MIN_VALUE, cst.MAX_COLUMN_MAX_VALUE
         ):
             arg = cst.COLUMN_NUM_ARG_NAME + " " + nb_column
             self.__add_or_update_command_argument(cst.COLUMN_NUM_ARG_NAME, arg)
@@ -3430,9 +3449,10 @@ class MainFrame(ttk.Frame):
         if len(page_range) > 0 and not tools.check_page_nums(page_range):
             getattr(self, "strvar_page_range_cropbox_" + str(number)).set("")
             messagebox.showerror(
-                message="Invalide cropbox 1's page range. It should be like : 2-5e,3-7o,9-"
+                message="Invalide cropbox %d's page range. It should be like : 2-5e,3-7o,9-"
+                % number
             )
-            return
+            return False
 
         if getattr(self, "is_cropbox_checked_" + str(number)).get():
             self.__remove_crop_margin_argument()
@@ -3454,6 +3474,8 @@ class MainFrame(ttk.Frame):
             self.__add_or_update_command_argument(getattr(cst, "CROPBOX_" + str(number) + "_ARG_NAME"), arg)
         else:
             self.__remove_command_argument(getattr(cst, "CROPBOX_" + str(number) + "_ARG_NAME"))
+
+        return True
 
     def gui_dpi(self):
         """Manage device's `DPI` option"""
@@ -3627,19 +3649,25 @@ class MainFrame(ttk.Frame):
             self.__remove_command_argument(cst.AUTO_STRAIGNTEN_ARG_NAME)
 
     def gui_break_page(self):
-        """Native PDF management
+        """Manage `Break after each source page` option
 
         Remarks : `break page` conflicts with `avoid overlap` since they are both -bp flag
         """
         if self.is_break_page_checked.get():
             self.is_avoid_overlap_checked.set(False)
-            self.__remove_command_argument(cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME)
-            self.__add_or_update_command_argument(
-                cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME,
-                cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME,
-            )
+        self.__update_break_argument()
+
+    def __update_break_argument(self):
+        if self.is_break_page_checked.get():
+            arg = cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME
+        elif self.is_avoid_overlap_checked.get():
+            arg = cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME + " m"
         else:
             self.__remove_command_argument(cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME)
+            return
+        self.__add_or_update_command_argument(
+            cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME, arg
+        )
 
     def gui_color_output(self):
         """Manage `Color Output` option"""
@@ -3659,7 +3687,7 @@ class MainFrame(ttk.Frame):
             self.is_tesseract_checked.set(False)
             self.__remove_tesseract_argument()
             self.is_reflow_text_checked.set(False)
-            self.__remove_command_argument(cst.REFLOW_TEXT_ARG_NAME)
+            self.gui_reflow_text()
             self.__add_or_update_command_argument(
                 cst.NATIVE_PDF_ARG_NAME, cst.NATIVE_PDF_ARG_NAME
             )
@@ -3696,15 +3724,17 @@ class MainFrame(ttk.Frame):
     def gui_reflow_text(self):
         """Manage `Re-Flow text` option
 
-        Remarks: `reflow text` conflicts with `native pdf`
+        Remarks:
+            - `reflow text` conflicts with `native pdf`
+            - k2pdfopt reflows the text unless it is told not to
         """
         if self.is_reflow_text_checked.get():
             self.is_native_pdf_checked.set(False)
             self.__remove_command_argument(cst.NATIVE_PDF_ARG_NAME)
             arg = cst.REFLOW_TEXT_ARG_NAME + "+"
-            self.__add_or_update_command_argument(cst.REFLOW_TEXT_ARG_NAME, arg)
         else:
-            self.__remove_command_argument(cst.REFLOW_TEXT_ARG_NAME)
+            arg = cst.REFLOW_TEXT_ARG_NAME + "-"
+        self.__add_or_update_command_argument(cst.REFLOW_TEXT_ARG_NAME, arg)
 
     def gui_erase_vertical_line(self):
         """Manage `Erase vertical line` option"""
@@ -3714,14 +3744,6 @@ class MainFrame(ttk.Frame):
         else:
             self.__remove_command_argument(cst.ERASE_VERTICAL_LINE_ARG_NAME)
 
-    def gui_fast_preview(self):
-        """Manage fast preview option"""
-        if self.is_fast_preview_checked.get():
-            arg = cst.FAST_PREVIEW_ARG_NAME + " 0"
-            self.__add_or_update_command_argument(cst.FAST_PREVIEW_ARG_NAME, arg)
-        else:
-            self.__remove_command_argument(cst.FAST_PREVIEW_ARG_NAME)
-
     def gui_avoid_text_selection_overlap(self):
         """Manage `Avoid text selection overlap` option
 
@@ -3729,14 +3751,7 @@ class MainFrame(ttk.Frame):
         """
         if self.is_avoid_overlap_checked.get():
             self.is_break_page_checked.set(False)
-            self.__remove_command_argument(cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME)
-
-            arg = cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME + " m"
-            self.__add_or_update_command_argument(
-                cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME, arg
-            )
-        else:
-            self.__remove_command_argument(cst.BREAK_PAGE_AVOID_OVERLAP_ARG_NAME)
+        self.__update_break_argument()
 
     def gui_ignore_small_defect(self):
         """Manage `ignore small defect` option"""
@@ -3960,9 +3975,10 @@ class MainFrame(ttk.Frame):
         """Load the preview image into the preview canevas"""
         if os.path.exists(img_path):
             image = Image.open(img_path)
+            width = int(self.root.width / 2)
             image = image.resize(
-                (int(self.root.width / 2), int((self.root.width / 2) * 1.4143)),
-                Image.ANTIALIAS,
+                (width, round(width * image.height / image.width)),
+                Image.LANCZOS,
             )
             self.preview_image = ImageTk.PhotoImage(image)
             self.canvas_image_tag = self.preview_canvas.create_image(
@@ -3987,49 +4003,53 @@ class MainFrame(ttk.Frame):
 
     def __generate_one_preview_image(self, preview_page_index):
         """Generate the images previews"""
-        if not self.__pdf_conversion_is_done():
-            return
-
-        if not os.path.exists(self.strvar_input_file_path.get().strip()):
-            messagebox.showerror(
-                message=(
-                    "Failed to Find Input PDF File to convert for Preview: %s"
-                    % self.strvar_input_file_path.get().strip()
-                ),
-            )
+        if not self.__pdf_conversion_is_done() or not self.__initialize():
             return
 
         self.__remove_preview_image_and_clear_canvas()
-        output_arg = " ".join([cst.PREVIEW_OUTPUT_ARG_NAME, str(preview_page_index)])
-        self.background_future = self.convert_pdf_file(output_arg)
-        self.strvar_current_preview_page_num.set("Preview Generating...")
+        options = self.generate_command_argument_string().split()
+        if self.is_fast_preview_checked.get():
+            options = [cst.FAST_PREVIEW_ARG_NAME, "0"] + options
 
-        def preview_image_future(bgf):
+        def show_preview(_result=None):
             self.load_preview_image(cst.PREVIEW_IMAGE_PATH, preview_page_index)
-            self.log_string(
-                "Preview generation for page %d finished" % preview_page_index
-            )
 
-        self.background_future.add_done_callback(preview_image_future)
+        self.strvar_current_preview_page_num.set("Preview Generating...")
+        self.__run_in_background(
+            converter.preview(
+                self.k2pdfopt_path,
+                self.strvar_input_file_path.get().strip(),
+                preview_page_index,
+                options,
+                cst.PREVIEW_IMAGE_PATH,
+                self.__log_from_background,
+            ),
+            on_success=show_preview,
+            on_failure=show_preview,
+        )
 
     def action_abort_conversion(self):
         """Abord the process of the preview/conversion"""
         if self.background_future is not None:
             self.background_future.cancel()
-        if (
-            self.background_process is not None
-            and self.background_process.returncode is None
-        ):
-            self.background_process.terminate()
 
     def action_convert_pdf(self):
         """Convert the input PDF/DJVU file"""
-        if not self.__pdf_conversion_is_done():
+        if not self.__pdf_conversion_is_done() or not self.__initialize():
             return
-        pdf_output_arg = (
-            cst.OUTPUT_PATH_ARG_NAME + " %s" + cst.OUTPUT_FILE_SUFFIX
-        )  # + ".pdf"
-        self.background_future = self.convert_pdf_file(pdf_output_arg)
+
+        self.__run_in_background(
+            converter.convert(
+                self.k2pdfopt_path,
+                self.strvar_input_file_path.get().strip(),
+                self.strvar_output_file_path.get().strip(),
+                self.generate_command_argument_string().split(),
+                self.__log_from_background,
+            ),
+            on_success=lambda path: messagebox.showinfo(
+                message="Conversion finished:\n" + path
+            ),
+        )
 
     def action_preview_current_page(self):
         """(Re)Generate preview for the current page index"""
@@ -4067,11 +4087,8 @@ class MainFrame(ttk.Frame):
 
     def __pdf_conversion_is_done(self):
         """Check if the PDF conversion is already done or not"""
-        if (self.background_future is None) or (self.background_future.done()):
-            if (self.background_process is None) or (
-                self.background_process.returncode is not None
-            ):
-                return True
+        if self.background_future is None or self.background_future.done():
+            return True
 
         messagebox.showerror(
             message="Background Conversion Not Finished Yet! Please Wait..."
@@ -4083,53 +4100,35 @@ class MainFrame(ttk.Frame):
         asyncio.set_event_loop(loop)
         loop.run_forever()
 
-    def convert_pdf_file(self, output_arg):
-        """Conversion of the selected PDF file with chosen options"""
+    def __run_in_background(self, coroutine, on_success, on_failure=lambda: None):
+        """Run a coroutine in the background thread, then announce how it ended"""
 
-        async def async_run_cmd_and_log(exec_cmd):
-            executed = exec_cmd.strip()
+        def announce(future):
+            if future.cancelled():
+                self.log_string("Aborted")
+                on_failure()
+            elif future.exception() is not None:
+                self.log_string(str(future.exception()))
+                on_failure()
+                messagebox.showerror(message=str(future.exception()))
+            else:
+                on_success(future.result())
 
-            def log_bytes(log_btyes):
-                self.log_string(log_btyes.decode("utf-8"))
-
-            self.log_string(executed)
-
-            process = await asyncio.create_subprocess_shell(
-                executed,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            self.background_process = process
-
-            while True:
-                line = await process.stdout.readline()
-                log_bytes(line)
-
-                if not line:
-                    break
-
-                if line == "" and process.returncode is not None:
-                    break
-
-        input_pdf_path = self.strvar_input_file_path.get().strip()
-
-        # in case the file name contains space
-        if " " in input_pdf_path:
-            input_pdf_path = '"' + input_pdf_path + '"'
-
-        executed = " ".join(
-            [
-                self.k2pdfopt_path,
-                input_pdf_path,
-                output_arg,
-                self.generate_command_argument_string(),
-            ]
+        self.background_future = asyncio.run_coroutine_threadsafe(
+            coroutine, self.thread_loop
         )
-        future = asyncio.run_coroutine_threadsafe(
-            async_run_cmd_and_log(executed), self.thread_loop
+        self.background_future.add_done_callback(
+            lambda future: self.pending_ui_calls.put(lambda: announce(future))
         )
 
-        return future
+    def __log_from_background(self, line):
+        self.pending_ui_calls.put(lambda: self.log_string(line))
+
+    def __run_pending_ui_calls(self):
+        """Do what the background thread asked for: only this thread may use Tk"""
+        self.root.after(50, self.__run_pending_ui_calls)
+        while not self.pending_ui_calls.empty():
+            self.pending_ui_calls.get()()
 
     def log_string(self, str_line):
         """Write a line into the log textbox"""
@@ -4158,7 +4157,9 @@ class MainFrame(ttk.Frame):
                 dict_to_load = json.load(preset_file)
 
                 if dict_to_load:
-                    self.__initialize_vars(dict_to_load)
+                    settings = {**self.default_var_map, **dict_to_load}
+                    del settings[cst.OUTPUT_PATH_ARG_NAME]  # chosen for each file
+                    self.__initialize_vars(settings)
                     return True
 
         return False
