@@ -6,6 +6,7 @@ last ones use the real program and are skipped when it can't run here.
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -426,3 +427,105 @@ def test_a_turned_table_fills_one_screen(tmp_path):
     left, top, right, bottom = image.getbbox()
     assert bottom - top > 2 * (right - left)  # it was wider than tall
     assert bottom - top > 0.9 * image.height
+
+
+# Version of k2pdfopt
+
+
+def test_the_version_of_k2pdfopt_is_read(fake_k2pdfopt):
+    assert converter.k2pdfopt_version(fake_k2pdfopt.path) == "2.55"
+
+
+def test_there_is_no_version_if_k2pdfopt_cannot_run(tmp_path):
+    other = tmp_path / "k2pdfopt"
+    other.write_text("not a program")
+    assert converter.k2pdfopt_version(str(other)) is None
+    assert converter.k2pdfopt_version(str(tmp_path / "missing")) is None
+    assert converter.k2pdfopt_version(None) is None
+
+
+@needs_k2pdfopt
+def test_the_version_of_the_real_k2pdfopt_is_read():
+    assert re.fullmatch(r"\d+\.\d+", converter.k2pdfopt_version(K2PDFOPT))
+
+
+# Some files declare pages which are not the ones shown
+
+
+def with_boxes(source, path, media, crop):
+    writer = PdfWriter(clone_from=str(source))
+    for page in writer.pages:
+        page.mediabox = RectangleObject(media)
+        page.cropbox = RectangleObject(crop)
+    writer.write(path)
+    return path
+
+
+def boxes(path):
+    page = PdfReader(path).pages[0]
+    return tuple(page.mediabox), tuple(page.cropbox)
+
+
+@pytest.mark.parametrize(
+    "media, crop, visible",
+    [
+        ((0, 0, 100, 300), (0, 0, 172, 372), (0, 0, 100, 300)),  # too large
+        ((0, 0, 100, 300), (10, 20, 90, 280), (10, 20, 90, 280)),
+        ((0, 0, 100, 300), (10, -20, 190, 280), (10, 0, 100, 280)),
+    ],
+)
+@pytest.mark.parametrize("pages", [None, [1, 1]])
+def test_k2pdfopt_receives_the_visible_page(
+    three_pages, fake_k2pdfopt, tmp_path, media, crop, visible, pages
+):
+    # otherwise, depending on its version, the areas are shifted
+    source = with_boxes(three_pages, tmp_path / "boxes.pdf", media, crop)
+    parts = [converter.Part([], pages)]
+    result = asyncio.run(
+        converter.convert(fake_k2pdfopt.path, str(source), "", parts, print)
+    )
+    assert boxes(result) == (visible, visible)
+    assert boxes(source) == (media, crop)
+
+
+def test_the_visible_page_is_used_in_a_restricted_file(
+    three_pages, fake_k2pdfopt, tmp_path
+):
+    writer = PdfWriter(clone_from=str(three_pages))
+    for page in writer.pages:
+        page.cropbox = RectangleObject((0, 0, 500, 500))
+    writer.encrypt("", "owner", algorithm="AES-256")
+    source = tmp_path / "restricted.pdf"
+    writer.write(source)
+    convert(fake_k2pdfopt.path, source)
+    assert boxes(tmp_path / "restricted_k2opt.pdf") == ((0, 0, 100, 300),) * 2
+
+
+@needs_k2pdfopt
+@pytest.mark.parametrize("extra", [0, 72])
+def test_real_exclusion_is_at_the_right_place(tmp_path, extra):
+    # two black bands; the second one is left out
+    page = Image.new("L", (600, 800), 255)
+    draw = ImageDraw.Draw(page)
+    draw.rectangle((50, 100, 550, 160), fill=0)
+    draw.rectangle((50, 250, 550, 450), fill=0)
+    page.save(tmp_path / "bands.pdf")
+    source = with_boxes(
+        tmp_path / "bands.pdf",
+        tmp_path / "boxes.pdf",
+        (0, 0, 600, 800),
+        (0, 0, 600 + extra, 800 + extra),
+    )
+    parts = profiles.parts(
+        {1: ((600, 800), (0, 0, 0, 0))},
+        {1: [(40, 240, 520, 220)]},
+        {},
+        {},
+        True,
+        document="layout",
+        device="kp3",
+    )
+    result = asyncio.run(converter.convert(K2PDFOPT, str(source), "", parts, print))
+    image = PdfReader(result).pages[0].images[0].image.convert("L").resize((300, 400))
+    left, top, right, bottom = image.point(lambda grey: 255 * (grey < 128)).getbbox()
+    assert (right - left) / (bottom - top) == pytest.approx(500 / 60, rel=0.15)

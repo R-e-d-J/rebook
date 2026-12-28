@@ -11,6 +11,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FAKE_K2PDFOPT = """#!{python}
 import json, shutil, sys, time
 args = sys.argv[1:]
+if args[-1] == "-?":
+    print("\\033[36mk2pdfopt v2.55\\033[0m (w/OCR) (c) 2023, GPLv3")
+    sys.exit()
 with open({record!r}, "a") as record:
     record.write(json.dumps(args) + "\\n")
 print("SOURCE PAGE 1 of 2 (8.3 x 11.7 in) ... 4 pages saved", flush=True)

@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 from PySide6.QtCore import QLocale, QSettings, QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QCursor, QDesktopServices
+from PySide6.QtGui import QCursor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -30,10 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import devices, page_ranges, profiles
+from app import converter, devices, page_ranges, profiles
 from app.margins import find as find_margins
 from gui import translations
 from gui.crop_view import CropView
+from gui.help import Help
 from gui.job import ConversionJob
 from gui.page_bands import has_color, printed_bands, render
 from gui.pdf_view import PdfView
@@ -136,9 +137,12 @@ class MainWindow(QMainWindow):
         )
         _bold(self.file_name)
         self.change_file_button = QPushButton()
+        self.help_button = QPushButton()
+        self.help = Help(self)
         header = QHBoxLayout()
         header.addWidget(self.file_name, 1)
         header.addWidget(self.change_file_button)
+        header.addWidget(self.help_button)
         header.addWidget(self.language_box)
 
         content = QWidget()
@@ -367,6 +371,8 @@ class MainWindow(QMainWindow):
 
     def __connect(self):
         self.language_box.currentIndexChanged.connect(self.__language_changed)
+        self.help_button.clicked.connect(self.show_help)
+        QShortcut(QKeySequence.StandardKey.HelpContents, self, self.show_help)
         self.choose_file_button.clicked.connect(self.__ask_file)
         self.change_file_button.clicked.connect(self.__ask_file)
         self.document_group.buttonClicked.connect(self.__settings_changed)
@@ -476,6 +482,14 @@ class MainWindow(QMainWindow):
         """Choose the language of the interface"""
         self.language_box.setCurrentIndex(self.language_box.findData(code))
 
+    def show_help(self):
+        """Show how to use ReBook, and the versions"""
+        k2pdfopt_version = converter.k2pdfopt_version(self.k2pdfopt_path)
+        self.help.set_texts(self.texts, VERSION, k2pdfopt_version)
+        self.help.show()
+        self.help.raise_()  # it can be behind the main window
+        self.help.activateWindow()
+
     def set_output_folder(self, folder):
         """Choose where the results are written"""
         self.output_folder = folder
@@ -485,6 +499,8 @@ class MainWindow(QMainWindow):
     def __language_changed(self):
         self.settings.setValue("language", self.language_box.currentData())
         self.__translate()
+        if self.help.isVisible():
+            self.show_help()
 
     def __color_changed(self, is_checked):
         self.color_choice = is_checked
@@ -708,6 +724,7 @@ class MainWindow(QMainWindow):
             (self.drop_hint, "drop_hint"),
             (self.choose_file_button, "choose_file"),
             (self.change_file_button, "change_file"),
+            (self.help_button, "help"),
             (self.document_title, "document_question"),
             (self.device_title, "device"),
             (self.color_box, "keep_colors"),

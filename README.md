@@ -12,6 +12,7 @@ ReBook turns a scientific article into a PDF which is comfortable to read on an 
 - Keeps the figures and tables you select whole, instead of cutting them into pieces, and turns the wide ones sideways if you want, to make them larger
 - Converts the whole article or only some pages
 - Adapts the result to about a hundred e-readers (Kindle, Kobo, PocketBook, Vivlio, Tolino, Nook, Boox, reMarkable, Supernote), in color if the screen allows it
+- Explains how to use it in a short help
 - Speaks English, French, Spanish, Portuguese and Simplified Chinese
 
 The conversion itself is done by [k2pdfopt](https://www.willus.com/k2pdfopt/).

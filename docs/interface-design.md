@@ -17,6 +17,7 @@ knowing k2pdfopt.
   article have some; the user can decide otherwise for an article.
 - The preview really converts the shown page, with the same options as the conversion.
 - The e-reader, folder, language and other choices are remembered.
+- A short help explains the steps and shows the versions of ReBook and k2pdfopt.
 - French, English, Spanish, Portuguese and Simplified Chinese; one
   JSON file per language (`gui/locales`).
 - `app/` does not depend on the interface; `gui/` contains Qt code only.
@@ -34,6 +35,9 @@ knowing k2pdfopt.
    (`profiles.keep_whole`).
    Turn a wide figure: up to a third larger. It needs other options than the text, so
    the article is converted in several parts, then put together (`profiles.parts`).
+   Some files declare pages larger or smaller than what is shown, and the versions of
+   k2pdfopt do not measure from the same place. So k2pdfopt always receives a copy
+   reduced to the visible area, otherwise the areas are shifted (`app/converter.py`).
 3. Dropped – the whole article in landscape, and k2pdfopt options for experts.
 4. To do – Mac application with an ARM k2pdfopt, then Windows.
 

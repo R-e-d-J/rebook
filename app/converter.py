@@ -9,12 +9,15 @@ import asyncio
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from typing import NamedTuple
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
 
+VERSION_TIMEOUT = 5  # s
 OUTPUT_SUFFIX = "_k2opt.pdf"
 MARKED_SUFFIX = "_marked.pdf"
 RESULT_NAME = "result.pdf"
@@ -48,6 +51,25 @@ def find_k2pdfopt(folder):
     name = "k2pdfopt.exe" if sys.platform == "win32" else "k2pdfopt"
     path = os.path.join(folder, name)
     return path if os.path.exists(path) else shutil.which("k2pdfopt")
+
+
+def k2pdfopt_version(k2pdfopt_path):
+    """Version of k2pdfopt such as "2.55", or None if it can't run"""
+    if not k2pdfopt_path:
+        return None
+    try:
+        output = subprocess.run(
+            [k2pdfopt_path, "-ui-", "-x", "-?"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=VERSION_TIMEOUT,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(rb"k2pdfopt v(\d+\.\d+)", output)
+    return match[1].decode() if match else None
 
 
 def progress(line):
@@ -119,6 +141,42 @@ def _move(path, destination):
         ) from error
 
 
+def _visible_area(page):
+    """Part of a page which is shown: some files declare a larger one"""
+    media, crop = page.mediabox, page.cropbox
+    left, bottom = max(media.left, crop.left), max(media.bottom, crop.bottom)
+    right, top = min(media.right, crop.right), min(media.top, crop.top)
+    if left >= right or bottom >= top:
+        return media
+    return RectangleObject((left, bottom, right, top))
+
+
+def _keep_visible_area(page):
+    """Remove the other areas of a page
+
+    The versions of k2pdfopt do not measure from the same one.
+    """
+    page.mediabox = page.cropbox = _visible_area(page)
+
+
+def _copy_source(source_path, copy_path):
+    """Copy a file, reduced to the visible area of its pages if it is a PDF"""
+    try:
+        reader = PdfReader(source_path)
+        if reader.is_encrypted:
+            reader.decrypt("")
+        if any(page.mediabox != page.cropbox for page in reader.pages):
+            writer = PdfWriter()
+            writer.append(reader)
+            for page in writer.pages:
+                _keep_visible_area(page)
+            writer.write(copy_path)
+            return
+    except Exception:  # pylint: disable=broad-except
+        pass  # k2pdfopt may understand a file which pypdf can't read
+    shutil.copyfile(source_path, copy_path)
+
+
 def copy_pages(source_path, copy_path, pages, is_turned=False):
     """Write some pages of a PDF, from 1, to another one, turned to the left if asked"""
     try:
@@ -128,7 +186,7 @@ def copy_pages(source_path, copy_path, pages, is_turned=False):
         writer = PdfWriter()
         for number in pages:
             page = writer.add_page(reader.pages[number - 1])
-            page.mediabox = page.cropbox  # only what is visible
+            _keep_visible_area(page)
             if is_turned:
                 page.rotate(270)
         writer.write(copy_path)
@@ -155,7 +213,7 @@ async def _run(k2pdfopt_path, source_path, part, work_folder, on_line):
         copy_pages(source_path, copy_path, part.pages, part.is_turned)
     try:
         if part.pages is None:
-            shutil.copyfile(source_path, copy_path)
+            _copy_source(source_path, copy_path)
         process = await asyncio.create_subprocess_exec(
             os.path.abspath(k2pdfopt_path),
             source_name,

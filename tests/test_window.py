@@ -1024,3 +1024,31 @@ def test_a_turned_figure_can_be_removed_and_belongs_to_its_page(ready, article):
     draw_turned_figure(ready)
     ready.open_file(str(article))
     assert overlay.turned_figures == []
+
+
+# Help
+
+
+def test_the_help_shows_the_steps_and_the_versions(window):
+    # available before an article is opened
+    window.help_button.click()
+    assert window.help.isVisible()
+    text = window.help.content.text()
+    assert "En cinq étapes" in text
+    assert "ReBook 3.0" in text and "k2pdfopt 2.55" in text
+    assert "https://www.willus.com/k2pdfopt/" in text
+    window.help.close_button.click()
+    assert not window.help.isVisible()
+
+
+def test_the_help_follows_the_language(window):
+    window.help_button.click()
+    window.choose_language("en")
+    assert "In five steps" in window.help.content.text()
+    assert window.help.windowTitle() == "Help"
+
+
+def test_the_help_tells_that_k2pdfopt_is_missing(window):
+    window.k2pdfopt_path = None
+    window.help_button.click()
+    assert "introuvable" in window.help.content.text()
