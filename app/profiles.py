@@ -137,19 +137,32 @@ def is_better_turned(width, height):
     return width >= SMALLEST_TURNED_SHAPE * height
 
 
-def parts(pages, blocks, figures, turned_figures, is_whole, **settings):
+def parts(
+    pages,
+    blocks,
+    figures,
+    turned_figures,
+    is_whole,
+    breaks=None,
+    break_color=(0, 1, 0),
+    **settings,
+):
     """Parts to convert, for `converter.convert`
 
     `pages`, `blocks` and `figures` are those of `keep_whole`; `turned_figures` are
     also kept whole, but turned to the left, each on its own screen, after the text of
-    their page. `is_whole` tells that `pages` are all those of the document, and
+    their page. A new screen starts at each of the `breaks`: thin blank areas, given in
+    the same way, where a mark of the color `break_color` is painted. `is_whole` tells that `pages` are all those of the document, and
     `settings` are given to `options`.
 
     A turned figure needs other options than the text, so it is a separate part.
     """
     # the pages are already whole when the layout is kept
-    has_figures = any(figures.values()) or any(turned_figures.values())
-    if settings["document"] == "layout" or not has_figures:
+    breaks = breaks or {}
+    is_copied = any(
+        any(areas.values()) for areas in (figures, turned_figures, breaks)
+    )
+    if settings["document"] == "layout" or not is_copied:
         numbers = None if is_whole else list(pages)
         areas = exclusions(pages, blocks)
         return [Part(options(pages=numbers, exclusions=areas, **settings))]
@@ -164,7 +177,22 @@ def parts(pages, blocks, figures, turned_figures, is_whole, **settings):
     def add_text():
         if text_pages:
             numbers, areas = keep_whole(text_pages, text_blocks, figures)
-            result.append(Part(options(exclusions=areas, **settings), numbers))
+            # on the text, not on the copies of the page for its figures
+            marks = {
+                numbers.index(number) + 1: breaks[number]
+                for number in text_pages
+                if breaks.get(number)
+            }
+            if marks:
+                areas += ["-bpm1", ",".join("%g" % level for level in break_color)]
+            result.append(
+                Part(
+                    options(exclusions=areas, **settings),
+                    numbers,
+                    marks=marks,
+                    mark_color=break_color,
+                )
+            )
             text_pages.clear()
 
     for number, page in pages.items():

@@ -53,7 +53,7 @@
   "error_cannot_write": "Impossible d'enregistrer dans ce dossier. Choisissez-en un autre.",
   "error_cannot_run": "L'outil de conversion ne démarre pas sur cet ordinateur.",
   "error_failed": "Cet article n'a pas pu être converti.",
-  "crop_hint": "Faites glisser les traits bleus pour exclure les bords. Dessinez un rectangle pour exclure un bloc ou garder une figure entière.",
+  "crop_hint": "Faites glisser les traits bleus pour exclure les bords. Dessinez un rectangle pour exclure un bloc ou garder une figure entière. Cliquez sur une ligne pour commencer un nouvel écran.",
   "crop_reset": "Tout garder",
   "page_only": "Seulement sur cette page",
   "error_too_many_areas": "Trop de zones : {count} au maximum, et une figure gardée entière compte double. Retirez des rectangles, ou décochez « Seulement sur cette page » sur certaines pages.",
@@ -70,7 +70,7 @@
   "no_color": "Cet article est en noir et blanc.",
   "exclude_area": "Exclure",
   "keep_area": "Garder entier",
-  "error_cannot_copy": "Impossible de garder des figures entières dans cet article, car son fichier est protégé. Retirez les rectangles verts.",
+  "error_cannot_copy": "Impossible de garder des figures entières ou de choisir les sauts d'écran dans cet article, car son fichier est protégé. Retirez les rectangles verts et les lignes orange.",
   "turn_area": "Garder entier, en paysage",
   "turn_hint": "Tournez votre liseuse pour lire cette zone. Si son écran pivote aussi, bloquez la rotation dans ses réglages.",
   "help": "Aide",
@@ -93,5 +93,7 @@
   "help_engine": "La conversion est faite par k2pdfopt {version}, un logiciel libre de Willus.",
   "help_engine_missing": "La conversion est faite par k2pdfopt, un logiciel libre de Willus, mais il est introuvable ou ne démarre pas sur cet ordinateur.",
   "help_website": "Site de k2pdfopt (en anglais)",
-  "close": "Fermer"
+  "close": "Fermer",
+  "break_here": "Commencer un nouvel écran ici",
+  "help_mouse_break": "Cliquez sur une ligne de texte pour qu'elle commence un nouvel écran sur la liseuse."
 }

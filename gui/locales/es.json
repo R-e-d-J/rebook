@@ -53,7 +53,7 @@
   "error_cannot_write": "No se puede guardar en esta carpeta. Elija otra.",
   "error_cannot_run": "La herramienta de conversión no puede iniciarse en este ordenador.",
   "error_failed": "No se ha podido convertir este artículo.",
-  "crop_hint": "Arrastre las líneas azules para excluir los bordes. Dibuje un rectángulo para excluir un bloque o conservar entera una figura.",
+  "crop_hint": "Arrastre las líneas azules para excluir los bordes. Dibuje un rectángulo para excluir un bloque o conservar entera una figura. Haga clic en una línea para empezar una pantalla nueva.",
   "crop_reset": "Conservar todo",
   "page_only": "Solo en esta página",
   "error_too_many_areas": "Demasiadas zonas: {count} como máximo, y una figura entera cuenta doble. Quite algunos rectángulos o desmarque «Solo en esta página» en algunas páginas.",
@@ -70,7 +70,7 @@
   "no_color": "Este artículo está en blanco y negro.",
   "exclude_area": "Excluir",
   "keep_area": "Conservar entero",
-  "error_cannot_copy": "No se pueden conservar enteras las figuras de este artículo porque su archivo está protegido. Quite los rectángulos verdes.",
+  "error_cannot_copy": "No se pueden conservar enteras las figuras ni elegir los saltos de pantalla en este artículo porque su archivo está protegido. Quite los rectángulos verdes y las líneas naranjas.",
   "turn_area": "Conservar entero, en horizontal",
   "turn_hint": "Gire su lector para leer esta zona. Si la pantalla también gira, bloquee la rotación en sus ajustes.",
   "help": "Ayuda",
@@ -93,5 +93,7 @@
   "help_engine": "La conversión la realiza k2pdfopt {version}, un software libre de Willus.",
   "help_engine_missing": "La conversión la realiza k2pdfopt, un software libre de Willus, pero no se encuentra o no funciona en este ordenador.",
   "help_website": "Sitio web de k2pdfopt (en inglés)",
-  "close": "Cerrar"
+  "close": "Cerrar",
+  "break_here": "Empezar una pantalla nueva aquí",
+  "help_mouse_break": "Haga clic en una línea de texto para que empiece una pantalla nueva en el lector."
 }

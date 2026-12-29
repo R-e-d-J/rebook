@@ -1052,3 +1052,92 @@ def test_the_help_tells_that_k2pdfopt_is_missing(window):
     window.k2pdfopt_path = None
     window.help_button.click()
     assert "introuvable" in window.help.content.text()
+
+
+# Start a new screen
+
+
+@pytest.fixture
+def journal_page(window, journal, wait):
+    """Second page of the journal: lines from 85, every 12 points"""
+    window.choose_device("kp3")
+    window.open_file(str(journal))
+    wait(examined(window))
+    window.next_button.click()
+    wait(lambda: window.result_view.page_count() > 0)
+    return window
+
+
+def click(window, x, y):
+    """Click at a position in points"""
+    width, height = window.original_view.page_size(window.page)
+    drag(window, (x / width, y / height), (x / width, y / height))
+
+
+def test_a_click_on_a_line_offers_a_new_screen(journal_page, qt):
+    click(journal_page, 300, 305)
+    assert journal_page.break_menu.isVisible()
+    assert journal_page.break_action.text() == "Commencer un nouvel écran ici"
+    assert not journal_page.area_menu.isVisible()
+    overlay = journal_page.original_view.overlay
+    assert overlay.drawn_break is not None  # shown, but not chosen yet
+    journal_page.break_menu.close()
+    qt.processEvents()
+    assert overlay.drawn_break is None and overlay.breaks == []
+
+
+def test_a_new_screen_is_previewed_and_converted(journal_page, fake_k2pdfopt, wait):
+    count = len(fake_k2pdfopt.runs())
+    click(journal_page, 300, 305)  # line from 301 to 309
+    journal_page.break_action.trigger()
+    (area,) = journal_page.original_view.overlay.breaks
+    height = journal_page.original_view.page_size(1)[1]
+    assert 297 <= area[1] * height and (area[1] + area[3]) * height <= 301.1
+    wait(lambda: len(fake_k2pdfopt.runs()) > count)
+    assert "-bpm1" in fake_k2pdfopt.runs()[-1]
+    wait(lambda: journal_page.preview_job is None)
+
+    journal_page.convert_button.click()
+    wait(lambda: journal_page.open_result_button.isVisible())
+    assert "-bpm1" in fake_k2pdfopt.runs()[-1]
+
+
+def test_a_break_is_not_added_twice(journal_page):
+    for _ in range(2):
+        click(journal_page, 300, 305)
+        journal_page.break_action.trigger()
+    assert len(journal_page.original_view.overlay.breaks) == 1
+
+
+def test_no_break_where_it_would_be_useless(journal_page):
+    click(journal_page, 300, 55)  # header, left out
+    assert not journal_page.break_menu.isVisible()
+    draw_excluded(journal_page, (0.05, 0.3), (0.95, 0.5))
+    click(journal_page, 300, 305)
+    assert not journal_page.break_menu.isVisible()
+    journal_page.choose_document("layout")  # each page is a screen
+    click(journal_page, 300, 505)
+    assert not journal_page.break_menu.isVisible()
+
+
+def test_a_break_can_be_removed_and_belongs_to_its_page(journal_page, article):
+    overlay = journal_page.original_view.overlay
+
+    def add():
+        click(journal_page, 300, 305)
+        journal_page.break_action.trigger()
+        assert len(overlay.breaks) == 1
+
+    add()
+    journal_page.next_button.click()
+    assert overlay.breaks == []
+    journal_page.previous_button.click()
+    cross = overlay.cross(overlay.breaks[0]).center().toPoint()
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=cross)
+    assert overlay.breaks == []
+    add()
+    journal_page.crop_reset_button.click()
+    assert overlay.breaks == []
+    add()
+    journal_page.open_file(str(article))
+    assert overlay.breaks == []

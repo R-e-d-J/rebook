@@ -73,6 +73,7 @@ class Help(QDialog):
                 "help_mouse_edges",
                 "help_mouse_exclude",
                 "help_mouse_keep",
+                "help_mouse_break",
                 "help_mouse_remove",
             )
             + section(

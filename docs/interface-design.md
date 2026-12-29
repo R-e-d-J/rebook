@@ -35,6 +35,10 @@ knowing k2pdfopt.
    (`profiles.keep_whole`).
    Turn a wide figure: up to a third larger. It needs other options than the text, so
    the article is converted in several parts, then put together (`profiles.parts`).
+   Start a new screen: a click on a line of text. A mark is painted above this line in
+   the temporary copy; k2pdfopt breaks the page there and removes the mark (`-bpm1`).
+   Its color is one which the article does not use, otherwise the lines of a figure
+   would be taken for marks (`gui/page_bands.py`).
    Some files declare pages larger or smaller than what is shown, and the versions of
    k2pdfopt do not measure from the same place. So k2pdfopt always receives a copy
    reduced to the visible area, otherwise the areas are shifted (`app/converter.py`).

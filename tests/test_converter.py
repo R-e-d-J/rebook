@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import pytest
+from PySide6.QtPdf import QPdfDocument
 from PIL import Image, ImageDraw
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject
@@ -529,3 +530,64 @@ def test_real_exclusion_is_at_the_right_place(tmp_path, extra):
     image = PdfReader(result).pages[0].images[0].image.convert("L").resize((300, 400))
     left, top, right, bottom = image.point(lambda grey: 255 * (grey < 128)).getbbox()
     assert (right - left) / (bottom - top) == pytest.approx(500 / 60, rel=0.15)
+
+
+# Screen breaks
+
+
+def lines_of_text(path, count=12):
+    """A page of long black lines, each 20 points high, every 40 points"""
+    page = Image.new("L", (600, 800), 255)
+    draw = ImageDraw.Draw(page)
+    for number in range(count):
+        for left in range(60, 540, 60):
+            top = 100 + 40 * number
+            draw.rectangle((left, top, left + 45, top + 20), fill=0)
+    page.save(path)
+    return path
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("crop", [(0, 0, 600, 800), (30, 50, 630, 850)])
+def test_marks_are_drawn_where_they_are_seen(tmp_path, rotation, crop):
+    writer = PdfWriter()
+    page = writer.add_blank_page(700, 900)
+    page.cropbox = RectangleObject(crop)
+    page.rotate(rotation)
+    source, copy = tmp_path / "blank.pdf", tmp_path / "copy.pdf"
+    writer.write(source)
+    part = converter.Part([], [1], marks={1: [(100, 200, 90, 12)]})
+    converter.copy_pages(str(source), str(copy), part.pages, marks=part.marks)
+
+    document = QPdfDocument(None)
+    document.load(str(copy))
+    size = document.pagePointSize(0).toSize()
+    assert (size.width(), size.height()) == (
+        (600, 800) if rotation in (0, 180) else (800, 600)
+    )
+    image = document.render(0, size)
+    colored = [
+        (x, y)
+        for x in range(size.width())
+        for y in range(size.height())
+        if image.pixelColor(x, y).alpha() > 128
+    ]
+    assert min(colored) == pytest.approx((100, 200), abs=1)
+    assert max(y for _x, y in colored) == pytest.approx(211, abs=1)
+
+
+@needs_k2pdfopt
+@pytest.mark.parametrize("color", [(1, 0, 0), (0, 1, 0), (0, 0, 1)])
+def test_a_real_break_starts_a_new_screen(tmp_path, color):
+    source = lines_of_text(tmp_path / "text.pdf", count=6)
+    counts = []
+    for breaks in ({}, {1: [(60, 212, 480, 1)]}):  # above the fourth line
+        parts = profiles.parts(
+            {1: ((600, 800), (0, 0, 0, 0))}, {}, {}, {}, True, breaks, color,
+            document="article", device="kp3",
+        )  # fmt: skip
+        result = asyncio.run(
+            converter.convert(K2PDFOPT, str(source), "", parts, print)
+        )
+        counts.append(len(PdfReader(result).pages))
+    assert counts[1] == counts[0] + 1

@@ -14,6 +14,7 @@ LINE_COLOR = QColor("#1a73e8")
 EXCLUDED_COLOR = QColor(90, 90, 90, 150)
 FIGURE_COLOR = QColor("#1e8e3e")
 FIGURE_BACKGROUND = QColor(30, 142, 62, 40)
+BREAK_COLOR = QColor("#e8710a")
 
 
 class CropOverlay(QWidget):
@@ -24,7 +25,8 @@ class CropOverlay(QWidget):
 
     changed = Signal()  # when a line is released
     area_drawn = Signal()  # waiting for add_... or forget_drawn_area
-    areas_changed = Signal()  # when a rectangle is added or removed
+    clicked = Signal(float, float)  # position, as parts of the page
+    areas_changed = Signal()  # when a rectangle or a break is added or removed
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -35,6 +37,9 @@ class CropOverlay(QWidget):
         self.figures = []  # kept whole
         self.turned_figures = []  # kept whole, sideways
         self.drawn_area = None  # waiting to be one of them
+        # thin areas where a new screen starts
+        self.breaks = []
+        self.drawn_break = None  # waiting to be one of them
         self.dragged = None
         self.draw_start = None
         self.draw_end = None
@@ -45,12 +50,14 @@ class CropOverlay(QWidget):
         self.fractions = list(fractions)
         self.update()
 
-    def set_areas(self, blocks, figures, turned_figures):
-        """Change the rectangles"""
+    def set_areas(self, blocks, figures, turned_figures, breaks):
+        """Change the rectangles and the breaks"""
         self.blocks = list(blocks)
         self.figures = list(figures)
         self.turned_figures = list(turned_figures)
+        self.breaks = list(breaks)
         self.drawn_area = None
+        self.drawn_break = None
         self.update()
 
     def add_block(self):
@@ -68,6 +75,23 @@ class CropOverlay(QWidget):
     def forget_drawn_area(self):
         """Do nothing with the area which has just been drawn"""
         self.drawn_area = None
+        self.update()
+
+    def show_break(self, area):
+        """Show where a new screen would start, until add_break or forget_break"""
+        self.drawn_break = area
+        self.update()
+
+    def add_break(self):
+        """Start a new screen where it has just been shown"""
+        if self.drawn_break is not None:
+            self.breaks.append(self.drawn_break)
+            self.forget_break()
+            self.areas_changed.emit()
+
+    def forget_break(self):
+        """Do nothing where a new screen has just been shown"""
+        self.drawn_break = None
         self.update()
 
     def __add_drawn_area(self, areas):
@@ -94,8 +118,10 @@ class CropOverlay(QWidget):
         return QRectF(left, top, CROSS_SIZE, CROSS_SIZE)
 
     def __cross_at(self, point):
-        """Rectangle whose cross is at a point, or None"""
-        for area in reversed(self.blocks + self.figures + self.turned_figures):
+        """Rectangle or break whose cross is at a point, or None"""
+        for area in reversed(
+            self.blocks + self.figures + self.turned_figures + self.breaks
+        ):
             if self.cross(area).contains(point):
                 return area
         return None
@@ -130,7 +156,12 @@ class CropOverlay(QWidget):
             return
         crossed = self.__cross_at(event.position())
         if crossed is not None:
-            for areas in (self.blocks, self.figures, self.turned_figures):
+            for areas in (
+                self.blocks,
+                self.figures,
+                self.turned_figures,
+                self.breaks,
+            ):
                 if crossed in areas:
                     areas.remove(crossed)
                     break
@@ -180,9 +211,12 @@ class CropOverlay(QWidget):
             self.changed.emit()
         elif self.draw_start is not None:
             area = QRectF(self.draw_start, self.draw_end).normalized()
+            start = self.draw_start
             self.draw_start = self.draw_end = None
             self.update()
-            if min(area.width(), area.height()) >= SMALLEST_BLOCK:
+            if max(area.width(), area.height()) < SMALLEST_BLOCK:
+                self.clicked.emit(start.x() / self.width(), start.y() / self.height())
+            elif min(area.width(), area.height()) >= SMALLEST_BLOCK:
                 self.drawn_area = (
                     area.left() / self.width(),
                     area.top() / self.height(),
@@ -243,15 +277,30 @@ class CropOverlay(QWidget):
             painter.drawRect(area)
         for figure in self.turned_figures:
             self.__paint_turn(painter, self.__block_area(figure).center())
-        for block in self.blocks + self.figures + self.turned_figures:
+        self.__paint_breaks(painter)
+        for block, color in (
+            [(block, LINE_COLOR) for block in self.blocks]
+            + [(figure, FIGURE_COLOR) for figure in self.figures + self.turned_figures]
+            + [(area, BREAK_COLOR) for area in self.breaks]
+        ):
             cross = self.cross(block)
-            painter.setBrush(LINE_COLOR if block in self.blocks else FIGURE_COLOR)
+            painter.setBrush(color)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(cross)
             painter.setPen(QPen(Qt.GlobalColor.white, 2))
             lines = cross.adjusted(5.5, 5.5, -5.5, -5.5)
             painter.drawLine(lines.topLeft(), lines.bottomRight())
             painter.drawLine(lines.topRight(), lines.bottomLeft())
+
+    def __paint_breaks(self, painter):
+        pending = [self.drawn_break] if self.drawn_break is not None else []
+        painter.setPen(QPen(BREAK_COLOR, 2, Qt.PenStyle.DashLine))
+        for area in self.breaks + pending:
+            line = self.__block_area(area)
+            painter.drawLine(
+                QPointF(line.left(), line.center().y()),
+                QPointF(line.right(), line.center().y()),
+            )
 
     @staticmethod
     def __paint_turn(painter, center):

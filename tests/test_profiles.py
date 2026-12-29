@@ -248,3 +248,42 @@ def test_turning_is_only_useful_for_wide_figures():
     assert profiles.is_better_turned(300, 100)
     assert not profiles.is_better_turned(300, 290)
     assert not profiles.is_better_turned(100, 300)
+
+
+# Screen breaks
+
+
+def test_a_break_is_a_mark_on_the_copy_of_its_page():
+    pages = {number: ONE_PAGE for number in (3, 4)}
+    line = (72, 144, 200, 2)
+    (part,) = profiles.parts(
+        pages, {}, {}, {}, True, {4: [line]}, (0, 0, 1), **SETTINGS
+    )
+    assert part.pages == [3, 4]
+    assert part.marks == {2: [line]} and part.mark_color == (0, 0, 1)
+    assert value(part.options, "-bpm1") == "0,0,1"
+
+
+def test_breaks_are_only_on_the_text_when_there_are_figures():
+    pages = {number: ONE_PAGE for number in (1, 2, 3)}
+    first, last = (72, 144, 200, 2), (72, 288, 200, 2)
+    upright, turned = {1: [(0, 360, 720, 72)]}, {2: [(0, 0, 720, 72)]}
+    before, figure, after = profiles.parts(
+        pages, {}, upright, turned, True, {2: [first], 3: [last]}, **SETTINGS
+    )
+    assert before.pages == [1, 1, 2] and before.marks == {3: [first]}
+    assert not figure.marks and "-bpm1" not in figure.options
+    assert after.marks == {1: [last]}
+
+
+def test_without_breaks_no_mark_is_looked_for():
+    (part,) = profiles.parts({1: ONE_PAGE}, {}, {}, {}, True, {1: []}, **SETTINGS)
+    assert part.pages is None and "-bpm1" not in part.options
+
+
+def test_breaks_change_nothing_when_the_layout_is_kept():
+    (part,) = profiles.parts(
+        {1: ONE_PAGE}, {}, {}, {}, True, {1: [(0, 9, 9, 1)]},
+        document="layout", device="kp3",
+    )  # fmt: skip
+    assert part.pages is None and not part.marks

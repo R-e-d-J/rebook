@@ -53,7 +53,7 @@
   "error_cannot_write": "无法保存到此文件夹。请选择其他文件夹。",
   "error_cannot_run": "转换工具无法在此电脑上启动。",
   "error_failed": "无法转换此文章。",
-  "crop_hint": "拖动蓝线可排除页面边缘。绘制矩形可排除某个区域，或完整保留图表。",
+  "crop_hint": "拖动蓝线可排除页面边缘。绘制矩形可排除某个区域，或完整保留图表。点击某一行可从该行开始新的一屏。",
   "crop_reset": "全部保留",
   "page_only": "仅限此页",
   "error_too_many_areas": "区域过多：最多 {count} 个，完整保留的图表按两个计算。请删除一些矩形，或在部分页面上取消勾选“仅限此页”。",
@@ -70,7 +70,7 @@
   "no_color": "此文章为黑白。",
   "exclude_area": "排除",
   "keep_area": "完整保留",
-  "error_cannot_copy": "此文章的文件受保护，无法完整保留图表。请删除绿色矩形。",
+  "error_cannot_copy": "此文章的文件受保护，无法完整保留图表或选择分屏位置。请删除绿色矩形和橙色线条。",
   "turn_area": "完整保留并横向显示",
   "turn_hint": "阅读此区域时请转动阅读器。如果屏幕也随之旋转，请在设置中锁定旋转。",
   "help": "帮助",
@@ -93,5 +93,7 @@
   "help_engine": "转换由 Willus 的自由软件 k2pdfopt {version} 完成。",
   "help_engine_missing": "转换由 Willus 的自由软件 k2pdfopt 完成，但在此电脑上找不到它或无法运行。",
   "help_website": "k2pdfopt 网站（英文）",
-  "close": "关闭"
+  "close": "关闭",
+  "break_here": "从此处开始新的一屏",
+  "help_mouse_break": "点击某一行文字，阅读器上就会从该行开始新的一屏。"
 }

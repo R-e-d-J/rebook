@@ -53,7 +53,7 @@
   "error_cannot_write": "Não é possível guardar nesta pasta. Escolha outra.",
   "error_cannot_run": "A ferramenta de conversão não consegue iniciar neste computador.",
   "error_failed": "Não foi possível converter este artigo.",
-  "crop_hint": "Arraste as linhas azuis para excluir as margens. Desenhe um retângulo para excluir um bloco ou manter uma figura inteira.",
+  "crop_hint": "Arraste as linhas azuis para excluir as margens. Desenhe um retângulo para excluir um bloco ou manter uma figura inteira. Clique numa linha para começar um novo ecrã.",
   "crop_reset": "Manter tudo",
   "page_only": "Apenas nesta página",
   "error_too_many_areas": "Demasiadas zonas: {count} no máximo, e uma figura inteira conta a dobrar. Retire alguns retângulos ou desmarque «Apenas nesta página» em algumas páginas.",
@@ -70,7 +70,7 @@
   "no_color": "Este artigo é a preto e branco.",
   "exclude_area": "Excluir",
   "keep_area": "Manter inteiro",
-  "error_cannot_copy": "Não é possível manter figuras inteiras neste artigo, porque o ficheiro está protegido. Retire os retângulos verdes.",
+  "error_cannot_copy": "Não é possível manter figuras inteiras nem escolher as quebras de ecrã neste artigo, porque o ficheiro está protegido. Retire os retângulos verdes e as linhas cor de laranja.",
   "turn_area": "Manter inteiro, na horizontal",
   "turn_hint": "Rode o seu leitor para ler esta zona. Se o ecrã também rodar, bloqueie a rotação nas definições.",
   "help": "Ajuda",
@@ -93,5 +93,7 @@
   "help_engine": "A conversão é feita pelo k2pdfopt {version}, um software livre de Willus.",
   "help_engine_missing": "A conversão é feita pelo k2pdfopt, um software livre de Willus, mas não foi encontrado ou não funciona neste computador.",
   "help_website": "Site do k2pdfopt (em inglês)",
-  "close": "Fechar"
+  "close": "Fechar",
+  "break_here": "Começar um novo ecrã aqui",
+  "help_mouse_break": "Clique numa linha de texto para que comece um novo ecrã no leitor."
 }

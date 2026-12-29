@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 
 from PySide6.QtCore import QLocale, QSettings, QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices, QKeySequence, QShortcut
@@ -36,7 +37,14 @@ from gui import translations
 from gui.crop_view import CropView
 from gui.help import Help
 from gui.job import ConversionJob
-from gui.page_bands import has_color, printed_bands, render
+from gui.page_bands import (
+    SMALLEST_COLOR,
+    break_above,
+    hues,
+    printed_bands,
+    render,
+    unused_color,
+)
 from gui.pdf_view import PdfView
 
 NO_MARGINS = [0, 0, 0, 0]
@@ -90,6 +98,8 @@ class MainWindow(QMainWindow):
         self.page_blocks = {}  # excluded rectangles, by page
         self.page_figures = {}  # rectangles kept whole, by page
         self.page_turned_figures = {}  # the same, sideways
+        self.page_breaks = {}  # where new screens start, by page
+        self.hues = Counter()  # colors of the examined pages
         self.detected_margins = {}  # page_margins found by the detection
         self.printed_pages = []  # already examined
         self.are_margins_chosen = False  # by the user
@@ -317,6 +327,8 @@ class MainWindow(QMainWindow):
         self.keep_action = self.area_menu.addAction("")
         self.turn_action = self.area_menu.addAction("")
         self.exclude_action = self.area_menu.addAction("")
+        self.break_menu = QMenu(self)  # after a click on a line
+        self.break_action = self.break_menu.addAction("")
         self.crop_hint = QLabel()
         self.crop_hint.setWordWrap(True)
         self.crop_reset_button = QPushButton()
@@ -396,6 +408,11 @@ class MainWindow(QMainWindow):
         # the menu is hidden just before its action is triggered
         self.area_menu.aboutToHide.connect(
             lambda: QTimer.singleShot(0, overlay.forget_drawn_area)
+        )
+        overlay.clicked.connect(self.__show_break_menu)
+        self.break_action.triggered.connect(overlay.add_break)
+        self.break_menu.aboutToHide.connect(
+            lambda: QTimer.singleShot(0, overlay.forget_break)
         )
         self.crop_reset_button.clicked.connect(self.__keep_everything)
         self.page_only_box.clicked.connect(self.__page_only_changed)
@@ -606,6 +623,8 @@ class MainWindow(QMainWindow):
             self.__areas(self.page_figures, pages),
             self.__areas(self.page_turned_figures, pages),
             len(pages) == self.page_total,
+            self.__areas(self.page_breaks, pages),
+            unused_color(self.hues),
             document=self.document(),
             device=self.device(),
             text_size=self.size_slider.value(),
@@ -619,9 +638,10 @@ class MainWindow(QMainWindow):
         blocks = self.page_blocks.get(self.page, [])
         figures = self.page_figures.get(self.page, [])
         turned_figures = self.page_turned_figures.get(self.page, [])
-        self.original_view.overlay.set_areas(blocks, figures, turned_figures)
+        breaks = self.page_breaks.get(self.page, [])
+        self.original_view.overlay.set_areas(blocks, figures, turned_figures, breaks)
         self.crop_reset_button.setVisible(
-            any(margins) or bool(blocks or figures or turned_figures)
+            any(margins) or bool(blocks or figures or turned_figures or breaks)
         )
 
     def __set_margins(self, margins):
@@ -651,6 +671,31 @@ class MainWindow(QMainWindow):
         )
         self.area_menu.popup(QCursor.pos())
 
+    def __show_break_menu(self, x, y):
+        """Offer to start a new screen at the clicked line, if it is useful"""
+        if self.document() == "layout":  # each page is already a screen
+            return
+        width, height = self.original_view.page_size(self.page)
+        image = render(self.original_view.document, self.page)
+        area = break_above(image, x * width, y * height)
+        if area is None:
+            return
+        area = (area[0] / width, area[1] / height, area[2] / width, area[3] / height)
+        overlay = self.original_view.overlay
+        if area in overlay.breaks or self.__is_left_out(x, y):
+            return
+        overlay.show_break(area)
+        self.break_menu.popup(QCursor.pos())
+
+    def __is_left_out(self, x, y):
+        """Is this point of the page, as parts of it, excluded or in a figure?"""
+        overlay = self.original_view.overlay
+        left, top, right, bottom = overlay.fractions
+        return not (left <= x <= 1 - right and top <= y <= 1 - bottom) or any(
+            area[0] <= x <= area[0] + area[2] and area[1] <= y <= area[1] + area[3]
+            for area in overlay.blocks + overlay.figures + overlay.turned_figures
+        )
+
     def __add_turned_figure(self):
         self.original_view.overlay.add_turned_figure()
         self.__set_status("turn_hint")
@@ -660,12 +705,14 @@ class MainWindow(QMainWindow):
         self.page_blocks[self.page] = list(overlay.blocks)
         self.page_figures[self.page] = list(overlay.figures)
         self.page_turned_figures[self.page] = list(overlay.turned_figures)
+        self.page_breaks[self.page] = list(overlay.breaks)
         self.__exclusions_changed()
 
     def __keep_everything(self):
         self.page_blocks.pop(self.page, None)
         self.page_figures.pop(self.page, None)
         self.page_turned_figures.pop(self.page, None)
+        self.page_breaks.pop(self.page, None)
         if not self.page_only_box.isChecked():
             for page, found in self.detected_margins.items():
                 if self.page_margins.get(page) == found:
@@ -678,7 +725,9 @@ class MainWindow(QMainWindow):
         image = render(self.original_view.document, page)
         height = self.original_view.page_size(page)[1]
         self.printed_pages.append((height, printed_bands(image)))
-        if not self.has_color and has_color(image):
+        page_hues = hues(image)
+        self.hues += page_hues
+        if sum(page_hues.values()) >= SMALLEST_COLOR:
             self.has_color = True
         if len(self.printed_pages) < self.page_total:
             return
@@ -743,6 +792,7 @@ class MainWindow(QMainWindow):
             (self.keep_action, "keep_area"),
             (self.turn_action, "turn_area"),
             (self.exclude_action, "exclude_area"),
+            (self.break_action, "break_here"),
             (self.page_only_box, "page_only"),
             (self.folder_button, "change_folder"),
             (self.convert_button, "convert"),
@@ -857,6 +907,8 @@ class MainWindow(QMainWindow):
             self.page_blocks = {}
             self.page_figures = {}
             self.page_turned_figures = {}
+            self.page_breaks = {}
+            self.hues = Counter()
             self.detected_margins = {}
             self.printed_pages = []
             self.are_margins_chosen = False

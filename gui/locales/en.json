@@ -53,7 +53,7 @@
   "error_cannot_write": "The file can't be saved in this folder. Choose another one.",
   "error_cannot_run": "The conversion tool can't start on this computer.",
   "error_failed": "This article could not be converted.",
-  "crop_hint": "Drag the blue lines to leave out the edges. Draw a rectangle to leave out a block or to keep a figure whole.",
+  "crop_hint": "Drag the blue lines to leave out the edges. Draw a rectangle to leave out a block or to keep a figure whole. Click a line to start a new screen.",
   "crop_reset": "Keep everything",
   "page_only": "Only on this page",
   "error_too_many_areas": "Too many areas: {count} at most, and a whole figure counts twice. Remove some rectangles, or untick “Only on this page” on some pages.",
@@ -70,7 +70,7 @@
   "no_color": "This article is in black and white.",
   "exclude_area": "Leave out",
   "keep_area": "Keep whole",
-  "error_cannot_copy": "Figures can't be kept whole in this article, because its file is protected. Remove the green rectangles.",
+  "error_cannot_copy": "Figures can't be kept whole and screen breaks can't be chosen in this article, because its file is protected. Remove the green rectangles and the orange lines.",
   "turn_area": "Keep whole, sideways",
   "turn_hint": "Turn your e-reader to read this area. If its screen turns too, lock the rotation in its settings.",
   "help": "Help",
@@ -93,5 +93,7 @@
   "help_engine": "The conversion is done by k2pdfopt {version}, free software by Willus.",
   "help_engine_missing": "The conversion is done by k2pdfopt, free software by Willus, but it is missing or can't run on this computer.",
   "help_website": "k2pdfopt website",
-  "close": "Close"
+  "close": "Close",
+  "break_here": "Start a new screen here",
+  "help_mouse_break": "Click a line of text to make it start a new screen on the e-reader."
 }

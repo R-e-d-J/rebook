@@ -6,6 +6,7 @@ temporary folder, on a copy with a neutral name, and a conversion is successful
 only if the expected file has been produced.
 """
 import asyncio
+import io
 import os
 import re
 import shutil
@@ -15,7 +16,7 @@ import tempfile
 from typing import NamedTuple
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import RectangleObject
+from pypdf.generic import DecodedStreamObject, NameObject, RectangleObject
 
 VERSION_TIMEOUT = 5  # s
 OUTPUT_SUFFIX = "_k2opt.pdf"
@@ -31,6 +32,11 @@ class Part(NamedTuple):
     options: list
     pages: list = None  # from 1, can be repeated; None: all the document
     is_turned: bool = False  # pages turned to the left
+    # Areas (left, top, width, height), in points from the top left corner, to paint
+    # on `pages`, by position in this list from 1. k2pdfopt starts a new screen at each
+    # mark if its option -bpm1 gives the same color, and removes the mark.
+    marks: dict = {}
+    mark_color: tuple = (0, 1, 0)
 
 
 class ConversionError(Exception):
@@ -177,16 +183,46 @@ def _copy_source(source_path, copy_path):
     shutil.copyfile(source_path, copy_path)
 
 
-def copy_pages(source_path, copy_path, pages, is_turned=False):
-    """Write some pages of a PDF, from 1, to another one, turned to the left if asked"""
+def _paint(page, areas, color):
+    """Paint areas, given as they are seen, on a page"""
+    left, bottom, right, top = (float(value) for value in page.mediabox)
+    operations = ["%g %g %g rg" % color]
+    for x, y, width, height in areas:
+        rectangle = {
+            0: (left + x, top - y - height, width, height),
+            90: (left + y, bottom + x, height, width),
+            180: (right - x - width, bottom + y, width, height),
+            270: (right - y - height, top - x - width, height, width),
+        }[page.rotation % 360]
+        operations.append("%.3f %.3f %.3f %.3f re f" % rectangle)
+    content = DecodedStreamObject()
+    content.set_data("\n".join(operations).encode())
+    layer = PdfWriter()
+    layer_page = layer.add_blank_page(1, 1)
+    layer_page.mediabox = RectangleObject((left, bottom, right, top))
+    layer_page[NameObject("/Contents")] = content
+    file = io.BytesIO()
+    layer.write(file)
+    page.merge_page(PdfReader(file).pages[0])
+
+
+def copy_pages(
+    source_path, copy_path, pages, is_turned=False, marks=None, mark_color=(0, 1, 0)
+):
+    """Write some pages of a PDF, from 1, to another one
+
+    They are turned to the left if asked; for `marks`, see `Part`.
+    """
     try:
         reader = PdfReader(source_path)
         if reader.is_encrypted:
             reader.decrypt("")  # changes are restricted, but not reading
         writer = PdfWriter()
-        for number in pages:
+        for position, number in enumerate(pages, 1):
             page = writer.add_page(reader.pages[number - 1])
             _keep_visible_area(page)
+            if marks and marks.get(position):
+                _paint(page, marks[position], mark_color)
             if is_turned:
                 page.rotate(270)
         writer.write(copy_path)
@@ -210,7 +246,14 @@ async def _run(k2pdfopt_path, source_path, part, work_folder, on_line):
     source_name = "source" + os.path.splitext(source_path)[1].lower()
     copy_path = os.path.join(work_folder, source_name)
     if part.pages is not None:
-        copy_pages(source_path, copy_path, part.pages, part.is_turned)
+        copy_pages(
+            source_path,
+            copy_path,
+            part.pages,
+            part.is_turned,
+            part.marks,
+            part.mark_color,
+        )
     try:
         if part.pages is None:
             _copy_source(source_path, copy_path)
